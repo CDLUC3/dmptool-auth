@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { queryTable } from '@dmptool/utils';
 import type { Config, dbQueryResponse, OAuthClient, OAuthClientRow } from "../types.js";
 
@@ -9,6 +10,123 @@ const redirectUrisTable: string = process.env.DB_OAUTH_CLIENT_REDIRECT_URIS_TABL
  */
 export class OauthClientStore {
   constructor() {}
+
+  /**
+   * Generate a new client id
+   */
+  private generateClientId(): string {
+    return randomBytes(32).toString('base64url');
+  }
+
+  /**
+   * Generate a new client secret
+   */
+  private generateClientSecret(): string {
+    return randomBytes(32).toString('base64url');
+  }
+
+  /**
+   * Adds a new client to the database. This is used by the DMP Tool UI.
+   */
+  async addClient(config: Config, newClient: OAuthClient): Promise<void> {
+    const newClientId: string = this.generateClientId();
+
+    const insertQuery: string = `INSERT INTO ${clientsTable} (clientId, clientSecret, clientName, applicationType,
+      tokenEndpointAuthMethod, grantTypes, responseTypes, pkce, extraClientMetadata)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const insertValues: unknown[] = [
+      newClientId,
+      this.generateClientSecret(),
+      newClient.client_name || newClient.contact_name || "Unknown Client",
+      newClient.application_type || "web",
+      newClient.token_endpoint_auth_method || "client_secret_basic",
+      newClient.grant_types || ["client_credentials"],
+      newClient.response_types || [],
+      newClient.pkce ? 1 : 0,
+      JSON.stringify(newClient.extraClientMetadata || {}),
+    ];
+
+    await queryTable(
+      { ...config.database, logger: config.logger },
+      insertQuery,
+      insertValues,
+    );
+
+    // Insert redirect URIs into the redirect URIs table
+    if (newClient.redirect_uris && newClient.redirect_uris.length > 0) {
+      const redirectUriInsertQuery: string = `INSERT INTO ${redirectUrisTable} (clientId, redirectUri) VALUES (?, ?)`;
+      for (const redirectUri of newClient.redirect_uris) {
+        await queryTable(
+          { ...config.database, logger: config.logger },
+          redirectUriInsertQuery,
+          [newClientId, redirectUri],
+        );
+      }
+    }
+  }
+
+  /**
+   * Refresh the client secret for an existing client. This is used by the DMP Tool UI.
+   */
+  async refreshClientSecret(config: Config, clientId: string): Promise<void> {
+    const updateQuery: string = `UPDATE ${clientsTable} SET clientSecret = ? WHERE clientId = ?`;
+    await queryTable(
+      { ...config.database, logger: config.logger },
+      updateQuery,
+      [this.generateClientSecret(), clientId],
+    );
+  }
+
+  /**
+   * Deactivates a client and refreshes its secret. This is used by the DMP Tool UI.
+   */
+  async deactivateClient(config: Config, clientId: string): Promise<void> {
+    const newClientSecret: string = this.generateClientSecret();
+    const updateQuery: string = `UPDATE ${clientsTable} SET active = FALSE, clientSecret = ? WHERE clientId = ?`;
+    await queryTable(
+      { ...config.database, logger: config.logger },
+      updateQuery,
+      [newClientSecret, clientId],
+    );
+  }
+
+  /**
+   * Update the client information. This is used by the DMP Tool UI.
+   */
+  async updateClient(config: Config, clientId: string, updatedClient: Partial<OAuthClient>): Promise<void> {
+    const updateFields: string[] = [];
+    const updateValues: unknown[] = [];
+    const databaseColumns = new Map<string, string>([
+      ['client_name', 'clientName'],
+      ['application_type', 'applicationType'],
+      ['token_endpoint_auth_method', 'tokenEndpointAuthMethod'],
+      ['grant_types', 'grantTypes'],
+      ['response_types', 'responseTypes'],
+      ['pkce', 'pkce'],
+      ['extraClientMetadata', 'extraClientMetadata'],
+    ]);
+
+    for (const [key, value] of Object.entries(updatedClient)) {
+      const databaseColumn = databaseColumns.get(key);
+      if (databaseColumn && value !== undefined) {
+        updateFields.push(`${databaseColumn} = ?`);
+        updateValues.push(value);
+      }
+    }
+
+    if (updateFields.length === 0) {
+      return; // Nothing to update
+    }
+
+    const query: string = `UPDATE ${clientsTable} SET ${updateFields.join(', ')} WHERE clientId = ?`;
+    updateValues.push(clientId);
+
+    await queryTable(
+      { ...config.database, logger: config.logger },
+      query,
+      updateValues,
+    );
+  }
 
   /**
    * Finds one active client when oidc-provider receives an authorization or token request.
@@ -56,10 +174,13 @@ export class OauthClientStore {
   }
 
   private toClient(client: OAuthClientRow): OAuthClient {
+    const { contactName, contactEmail } = client.extraClientMetadata || {};
     return {
       client_id: client.clientId,
       client_secret: client.clientSecret,
       client_name: client.clientName,
+      contact_name: contactName || null,
+      contact_email: contactEmail || null,
       application_type: client.applicationType,
       token_endpoint_auth_method: client.tokenEndpointAuthMethod,
       grant_types: client.grantTypes,

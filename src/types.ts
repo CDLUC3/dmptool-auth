@@ -161,7 +161,7 @@ export interface OAuthClientRow {
   grantTypes: unknown;
   responseTypes: unknown;
   pkce: number;
-  extraClientMetadata: unknown;
+  extraClientMetadata: OAuthClientMetadata;
   redirectUris: string;
 }
 
@@ -170,13 +170,20 @@ export interface OAuthClient {
   client_id: string;
   client_secret: string | null;
   client_name: string | null;
+  contact_name: string | null;
+  contact_email: string | null;
   application_type: string;
   token_endpoint_auth_method: string;
   grant_types: unknown;
   response_types: unknown;
   pkce: boolean;
-  extraClientMetadata: unknown;
+  extraClientMetadata: OAuthClientMetadata;
   redirect_uris: string[];
+}
+
+export interface OAuthClientMetadata {
+  contactName?: string;
+  contactEmail?: string;
 }
 
 // The data stored in the cache for a refresh token. This includes the user ID, the JWT ID (jti) of the access token,
