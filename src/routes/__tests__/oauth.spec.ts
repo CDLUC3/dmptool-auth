@@ -22,7 +22,12 @@ const createRouteHarness = (promptName = 'login') => {
     grantId: undefined as string | undefined,
   };
   const interactionDetails = jest.fn<() => Promise<unknown>>().mockResolvedValue(details);
-  const interactionFinished = jest.fn(async (_request: Request, response: Response) => {
+  const interactionFinished = jest.fn<(
+    request: Request,
+    response: Response,
+    result: unknown,
+    options?: { mergeWithLastSubmission?: boolean },
+  ) => Promise<void>>(async (_request, response) => {
     response.status(204).end();
   });
   const callbackHandler = async (request: Request, response: Response, next: NextFunction): Promise<void> => {
@@ -45,7 +50,7 @@ const createRouteHarness = (promptName = 'login') => {
     addResourceScope = createdGrant.addResourceScope;
     save = createdGrant.save;
   }
-  const findGrant = jest.fn<() => Promise<typeof createdGrant | undefined>>();
+  const findGrant = jest.fn<(grantId: string) => Promise<typeof createdGrant | undefined>>();
   const provider = {
     interactionDetails,
     interactionFinished,
@@ -64,7 +69,7 @@ const createRouteHarness = (promptName = 'login') => {
     languageId: 'en-US',
     jti: 'token-id',
     tokenVersion: 0,
-  });
+  } as never);
   const tokens = { verifyAccessToken };
   const logger = { debug: jest.fn(), error: jest.fn() };
   const app = express();
@@ -105,7 +110,7 @@ const ownedClient = {
 
 describe('OAuth routes', () => {
   beforeEach(() => resetTestState());
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(async () => jest.restoreAllMocks());
 
   it('returns interaction details and forwards lookup errors', async () => {
     const harness = createRouteHarness();
@@ -125,12 +130,12 @@ describe('OAuth routes', () => {
 
   it('handles failed and successful login interactions', async () => {
     const harness = createRouteHarness();
-    harness.authenticate.mockResolvedValueOnce({ id: '', locked: false });
+    harness.authenticate.mockResolvedValueOnce({ id: '', locked: false } as never);
     await request(harness.app).post('/interaction/interaction-1')
       .send({ email: 'user@example.test', password: 'bad-password' })
       .expect(401, { success: false, message: 'Invalid credentials' });
 
-    harness.authenticate.mockResolvedValueOnce({ id: 'user-1', locked: false });
+    harness.authenticate.mockResolvedValueOnce({ id: "user-1", locked: false } as never);
     await request(harness.app).post('/interaction/interaction-1')
       .send({ email: 'user@example.test', password: 'good-password' })
       .expect(204);
@@ -211,7 +216,7 @@ describe('OAuth routes', () => {
 
   it('forwards errors during interaction completion and delegates the provider callback', async () => {
     const harness = createRouteHarness();
-    harness.authenticate.mockResolvedValueOnce({ id: 'user-1', locked: false });
+    harness.authenticate.mockResolvedValueOnce({ id: "user-1", locked: false } as never);
     harness.interactionFinished.mockRejectedValueOnce(new Error('interaction completion failed'));
     await request(harness.app).post('/interaction/interaction-1')
       .send({ email: 'user@example.test', password: 'password' })
@@ -244,7 +249,7 @@ describe('OAuth routes', () => {
     await request(harness.app).get('/oauth-client/client-1').set('Cookie', 'access=valid')
       .expect(200, { success: true, client: ownedClient });
 
-    harness.verifyAccessToken.mockRejectedValueOnce(new Error('token verification failed'));
+    harness.verifyAccessToken.mockRejectedValueOnce(new Error("token verification failed") as never);
     await request(harness.app).get('/oauth-client/client-1').set('Cookie', 'access=invalid')
       .expect(500, { message: 'token verification failed' });
   });
@@ -253,18 +258,18 @@ describe('OAuth routes', () => {
     const harness = createRouteHarness();
     const addClient = jest.spyOn(OauthClientStore.prototype, 'addClient');
 
-    await request(harness.app).post('/oauth-client/register').send({})
+    await request(harness.app).post('/oauth-clients').send({})
       .expect(401, { error: 'Unauthorized' });
-    await request(harness.app).post('/oauth-client/register').set('Cookie', 'access=valid').send({})
+    await request(harness.app).post('/oauth-clients').set('Cookie', 'access=valid').send({})
       .expect(400, { error: 'Contact name and email are required' });
 
     addClient.mockResolvedValueOnce(undefined);
-    await request(harness.app).post('/oauth-client/register').set('Cookie', 'access=valid')
+    await request(harness.app).post('/oauth-clients').set('Cookie', 'access=valid')
       .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
       .expect(500, { error: 'Failed to register client' });
 
     addClient.mockResolvedValueOnce(ownedClient);
-    await request(harness.app).post('/oauth-client/register').set('Cookie', 'access=valid')
+    await request(harness.app).post('/oauth-clients').set('Cookie', 'access=valid')
       .send({
         contactName: 'Owner',
         contactEmail: 'owner@example.test',
@@ -282,7 +287,7 @@ describe('OAuth routes', () => {
     );
 
     addClient.mockRejectedValueOnce(new Error('database unavailable'));
-    await request(harness.app).post('/oauth-client/register').set('Cookie', 'access=valid')
+    await request(harness.app).post('/oauth-clients').set('Cookie', 'access=valid')
       .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
       .expect(500, { message: 'database unavailable' });
   });
@@ -292,13 +297,13 @@ describe('OAuth routes', () => {
     const findActive = jest.spyOn(OauthClientStore.prototype, 'findActive');
     const updateClient = jest.spyOn(OauthClientStore.prototype, 'updateClient');
 
-    await request(harness.app).put('/oauth-client/client-1').send({})
+    await request(harness.app).put('/oauth-clients/client-1').send({})
       .expect(401, { error: 'Unauthorized' });
-    await request(harness.app).put('/oauth-client/client-1').set('Cookie', 'access=valid').send({})
+    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid').send({})
       .expect(400, { error: 'Contact name and email are required' });
 
     findActive.mockResolvedValueOnce(undefined);
-    await request(harness.app).put('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
       .expect(404, { error: 'Client not found' });
 
@@ -306,13 +311,13 @@ describe('OAuth routes', () => {
       ...ownedClient,
       extraClientMetadata: { ...ownedClient.extraClientMetadata, userId: 'other-user' },
     });
-    await request(harness.app).put('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
       .expect(404, { error: 'Client not found' });
 
     findActive.mockResolvedValueOnce(ownedClient);
     updateClient.mockResolvedValueOnce(ownedClient);
-    await request(harness.app).put('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .send({ contactName: 'New Owner', contactEmail: 'new@example.test', clientName: 'New Client' })
       .expect(200, { success: true, updatedClient: ownedClient });
     expect(updateClient).toHaveBeenCalledWith(
@@ -326,7 +331,7 @@ describe('OAuth routes', () => {
 
     findActive.mockResolvedValueOnce(ownedClient);
     updateClient.mockRejectedValueOnce(new Error('update failed'));
-    await request(harness.app).put('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
       .expect(500, { message: 'update failed' });
   });
@@ -336,16 +341,16 @@ describe('OAuth routes', () => {
     const findActive = jest.spyOn(OauthClientStore.prototype, 'findActive');
     const deactivateClient = jest.spyOn(OauthClientStore.prototype, 'deactivateClient');
 
-    await request(harness.app).delete('/oauth-client/client-1')
+    await request(harness.app).delete('/oauth-clients/client-1')
       .expect(401, { error: 'Unauthorized' });
 
     findActive.mockResolvedValueOnce(undefined);
-    await request(harness.app).delete('/oauth-client/missing').set('Cookie', 'access=valid')
+    await request(harness.app).delete('/oauth-clients/missing').set('Cookie', 'access=valid')
       .expect(404, { error: 'Client not found' });
 
     findActive.mockResolvedValueOnce(ownedClient);
     deactivateClient.mockResolvedValueOnce(undefined);
-    await request(harness.app).delete('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).delete('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .expect(200, { success: true });
     expect(deactivateClient).toHaveBeenCalledWith(
       expect.objectContaining({ tokens: expect.anything() }),
@@ -354,23 +359,23 @@ describe('OAuth routes', () => {
 
     findActive.mockResolvedValueOnce(ownedClient);
     deactivateClient.mockRejectedValueOnce(new Error('deactivation failed'));
-    await request(harness.app).delete('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).delete('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .expect(500, { message: 'deactivation failed' });
   });
 
   it('resolves database OAuth clients after the provider has started', async () => {
     const { app } = await buildApp();
     database.addOauthClient({
-      client_id: 'external',
-      client_secret: 'secret',
-      client_name: 'External integration',
-      application_type: 'web',
-      token_endpoint_auth_method: 'client_secret_basic',
-      grant_types: ['authorization_code'],
-      response_types: ['code'],
+      client_id: "external",
+      client_secret: "secret",
+      client_name: "External integration",
+      application_type: "web",
+      token_endpoint_auth_method: "client_secret_basic",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
       pkce: false,
-      client_metadata: null,
-      redirect_uris: ['https://external.example.test/callback'],
+      extraClientMetadata: {},
+      redirect_uris: ["https://external.example.test/callback"],
     });
 
     const authorization = await request(app).get('/auth')
@@ -400,16 +405,16 @@ describe('OAuth routes', () => {
     try {
       const { app } = await buildApp();
       database.addOauthClient({
-        client_id: 'external-ui',
-        client_secret: 'secret',
-        client_name: 'External UI integration',
-        application_type: 'web',
-        token_endpoint_auth_method: 'client_secret_basic',
-        grant_types: ['authorization_code'],
-        response_types: ['code'],
+        client_id: "external-ui",
+        client_secret: "secret",
+        client_name: "External UI integration",
+        application_type: "web",
+        token_endpoint_auth_method: "client_secret_basic",
+        grant_types: ["authorization_code"],
+        response_types: ["code"],
         pkce: false,
-        client_metadata: null,
-        redirect_uris: ['https://external.example.test/callback'],
+        extraClientMetadata: {},
+        redirect_uris: ["https://external.example.test/callback"],
       });
 
       const authorization = await request(app).get('/auth')
@@ -431,16 +436,16 @@ describe('OAuth routes', () => {
     const { app, users } = await buildApp();
     const agent = request.agent(app);
     const client = {
-      client_id: 'external',
-      client_secret: 'secret',
-      client_name: 'External integration',
-      application_type: 'web',
-      token_endpoint_auth_method: 'client_secret_basic',
-      grant_types: ['authorization_code', 'refresh_token'],
-      response_types: ['code'],
+      client_id: "external",
+      client_secret: "secret",
+      client_name: "External integration",
+      application_type: "web",
+      token_endpoint_auth_method: "client_secret_basic",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
       pkce: false,
-      client_metadata: null,
-      redirect_uris: ['https://external.example.test/callback'],
+      extraClientMetadata: {},
+      redirect_uris: ["https://external.example.test/callback"],
     };
     database.addOauthClient(client);
     await users.create({

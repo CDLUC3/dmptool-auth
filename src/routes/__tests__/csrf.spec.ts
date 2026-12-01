@@ -20,6 +20,35 @@ describe('CSRF routes', () => {
       .expect(401, { success: false, message: 'Invalid credentials' });
   });
 
+  it.each(['put', 'delete'] as const)(
+    'requires and consumes a CSRF token for %s on an OAuth client',
+    async (method) => {
+      const { app } = await buildApp();
+      const path = '/oauth-clients/client-123';
+      await request(app)[method](path).expect(403, { message: 'Invalid CSRF token' });
+
+      const issued = await request(app).get('/csrf').expect(200);
+      const token = issued.headers['x-csrf-token'] as string;
+      await request(app)[method](path).set('X-CSRF-Token', token)
+        .expect(401, { error: 'Unauthorized' });
+      await request(app)[method](path).set('X-CSRF-Token', token)
+        .expect(403, { message: 'Invalid CSRF token' });
+    },
+  );
+
+  it.each(['/oauth-clients', '/oauth-clients/', '/OAUTH-CLIENTS'])(
+    'protects OAuth registration at %s',
+    async (path) => {
+      const { app } = await buildApp();
+      await request(app).post(path).send({}).expect(403, { message: 'Invalid CSRF token' });
+      const token = (await request(app).get('/csrf').expect(200)).headers['x-csrf-token'] as string;
+      await request(app).post(path).set('X-CSRF-Token', token).send({})
+        .expect(401, { error: 'Unauthorized' });
+      await request(app).post(path).set('X-CSRF-Token', token).send({})
+        .expect(403, { message: 'Invalid CSRF token' });
+    },
+  );
+
   it('enforces CSRF and validation while rotating and revoking authentication tokens', async () => {
     const { app, cache } = await buildApp();
     const agent = request.agent(app);

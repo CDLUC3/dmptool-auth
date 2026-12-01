@@ -18,7 +18,6 @@ const CSRF_PATHS = [
   '/sso/link',
   '/email-confirmation/token',
   '/email-confirmation/confirm',
-  'oauth-client/register',
   'oauth-client/reset-password',
 ];
 
@@ -82,7 +81,7 @@ export const csrfRoutes = (
    * @returns A response with a status of 403 if the CSRF token is invalid, or calls the next middleware function if valid
    */
   app.use(async (request: Request, response: Response, next: NextFunction): Promise<void> => {
-    if (!CSRF_PATHS.includes(request.path)
+    if (!(CSRF_PATHS.includes(request.path) || /^\/oauth-clients(?:\/[^/]+)?\/?$/i.test(request.path))
       || ['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
       next();
       return;

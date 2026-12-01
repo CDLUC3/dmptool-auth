@@ -192,14 +192,14 @@ export const oAuthRoutes = (
   /**
    * Endpoint for registering a new OIDC client.
    *
-   * @route POST /oauth-client/register
+   * @route POST /oauth-clients
    * @param request The Express request object
    * @param response The Express response object
    * @param next The next middleware function in the stack
    * @returns A JSON response containing the newly registered client or an error message
    */
   app.post(
-    "/oauth-client/register",
+    "/oauth-clients",
     async (request: Request, response: Response, next: NextFunction): Promise<void> => {
       try {
         // Make sure the caller has an authenticated session
@@ -246,14 +246,14 @@ export const oAuthRoutes = (
   /**
    * Endpoint for updating an OIDC client.
    *
-   * @route PUT /oauth-client/:clientId
+   * @route PUT /oauth-clients/:clientId
    * @param request The Express request object
    * @param response The Express response object
    * @param next The next middleware function in the stack
    * @returns A JSON response containing the updated client or an error message
    */
   app.put(
-    "/oauth-client/:clientId",
+    "/oauth-clients/:clientId",
     async (request: Request, response: Response, next: NextFunction): Promise<void> => {
       try {
         const { clientId } = request.params;
@@ -314,14 +314,14 @@ export const oAuthRoutes = (
   /**
    * Endpoint for deactivating an OIDC client.
    *
-   * @route DELETE /oauth-client/:clientId
+   * @route DELETE /oauth-clients/:clientId
    * @param request The Express request object
    * @param response The Express response object
    * @param next The next middleware function in the stack
    * @returns A JSON response indicating the success or failure of the operation
    */
   app.delete(
-    "/oauth-client/:clientId",
+    "/oauth-clients/:clientId",
     async (request: Request, response: Response, next: NextFunction): Promise<void> => {
       try {
         const { clientId } = request.params;

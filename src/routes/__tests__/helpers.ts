@@ -8,7 +8,7 @@ import { MockMySqlStore } from '../../__tests__/mocks/mockMySql.js';
 import { MockValkeyCache } from '../../__tests__/mocks/mockValkey.js';
 
 export let database: MockMySqlStore;
-export const queryTable = jest.fn((config: unknown, sql: string, values?: unknown[]) =>
+export const queryTable: jest.Mock<(config: unknown, sql: string, values?: unknown[]) => Promise<unknown>> = jest.fn((config: unknown, sql: string, values?: unknown[]) =>
   database.query(config, sql, values),
 );
 
@@ -26,7 +26,7 @@ const { TokenService } = await import('../../tokenService.js');
 const { UserStore } = await import('../../models/userStore.js');
 export const shibbolethProxyHeaders = { 'x-shib-proxy-secret': 'test-shibboleth-secret' };
 const mockLogger = { debug: jest.fn(), error: jest.fn(), info: jest.fn(), warn: jest.fn() } as unknown as Logger;
-export const sendMail = jest.fn<(message: { html?: string }) => Promise<{ messageId: string }>>();
+export const sendMail: jest.Mock<(message: { html?: string }) => Promise<{ messageId: string }>> = jest.fn<(message: { html?: string }) => Promise<{ messageId: string }>>();
 const emailer = { sendMail } as unknown as Mail<SMTPSentMessageInfo>;
 
 // Supertest normally starts each app with `listen(0)` on every interface and then sends requests to 127.0.0.1.
