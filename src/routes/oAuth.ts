@@ -6,6 +6,7 @@ import type { UserStore } from "../models/userStore.js";
 import { OauthClientStore } from "../models/oauthClientStore.js";
 import { signedInUser } from "./auth.js";
 import type { TokenService } from "../tokenService.js";
+import { nocache } from "./noCache.js";
 
 /**
  * Sets up the OAuth routes for the Express application.
@@ -142,45 +143,47 @@ export const oAuthRoutes = (
   /**
    * Endpoint to fetch an Oauth client by its client ID.
    *
-   * @route GET /oauth-client/:clientId
+   * @route GET /oauth-clients/:userId
    * @param request The Express request object
    * @param response The Express response object
    * @param next The next middleware function in the stack
    * @returns A JSON response containing the client details or an error message
    */
   app.get(
-    "/oauth-client/:clientId",
+    "/oauth-clients/:userId",
+    nocache,
     async (request: Request, response: Response, next: NextFunction): Promise<void> => {
       try {
-        const { clientId } = request.params;
-        if (!clientId) {
-          response.status(400).json({ error: "Client ID is required" });
+        const { userId } = request.params;
+        if (!userId) {
+          response.status(400).json({ error: "User ID is required" });
           return;
         }
 
         // Make sure the caller has an authenticated session
         const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
         if (!details) {
-          config.logger.debug({ clientId }, "OIDC client - unauthorized");
+          config.logger.debug({ userId }, "OIDC client - unauthorized");
           response.status(401).json({ error: "Unauthorized" });
           return;
         }
 
         // Lookup the client in the database using the provided clientId
         const clientStore: OauthClientStore = new OauthClientStore();
-        const client: OAuthClient | undefined = await clientStore.findActive(
+        const client: OAuthClient | undefined = await clientStore.findActiveByUserId(
           config,
-          Array.isArray(clientId) ? clientId[0] : clientId,
+          Array.isArray(userId) ? userId[0] : userId,
         );
+
         // If the client is not found or the userId associated with the client does not match
         // the authenticated user's ID, return a 404 error
-        if (!client || client.extraClientMetadata.userId !== details.id) {
-          config.logger.debug({ clientId }, "OIDC client - not found");
+        if (!client || client.userId.toString() !== details.id) {
+          config.logger.debug({ userId }, "OIDC client - not found");
           response.status(404).json({ error: "Client not found" });
           return;
         }
 
-        config.logger.debug({ clientId }, "OIDC client - retrieved");
+        config.logger.debug({ userId }, "OIDC client - retrieved");
         response.status(200).json({ success: true, client });
       } catch (error) {
         config.logger.error({ error }, "OIDC client - error retrieving client");
@@ -228,6 +231,7 @@ export const oAuthRoutes = (
           clientName || contactName,
           redirectUris
         );
+
         if (!client) {
           config.logger.debug("OIDC client - failed to register");
           response.status(500).json({ error: "Failed to register client" });
@@ -284,9 +288,10 @@ export const oAuthRoutes = (
           config,
           Array.isArray(clientId) ? clientId[0] : clientId,
         );
+
         // If the client is not found or the userId associated with the client does not match
         // the authenticated user's ID, return a 404 error
-        if (!client || client.extraClientMetadata.userId !== details.id) {
+        if (!client || client.userId?.toString() !== details.id) {
           config.logger.debug({ clientId }, "OIDC client - not found");
           response.status(404).json({ error: "Client not found" });
           return;
@@ -304,7 +309,7 @@ export const oAuthRoutes = (
         );
 
         config.logger.debug({ clientId }, "OIDC client - updated");
-        response.status(200).json({ success: true, updatedClient });
+        response.status(200).json({ success: true, client: updatedClient });
       } catch (error) {
         config.logger.error({ error }, "OIDC client - error rotating secret");
         response.status(500).json({ error: "Unable to update client at this time." });
@@ -347,7 +352,7 @@ export const oAuthRoutes = (
         );
         // If the client is not found or the userId associated with the client does not match
         // the authenticated user's ID, return a 404 error
-        if (!client || client.extraClientMetadata.userId !== details.id) {
+        if (!client || client.userId?.toString() !== details.id) {
           config.logger.debug({ clientId }, "OIDC client - not found");
           response.status(404).json({ error: "Client not found" });
           return;

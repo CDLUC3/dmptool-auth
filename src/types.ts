@@ -163,10 +163,12 @@ export interface OAuthClientRow {
   pkce: number;
   extraClientMetadata: OAuthClientMetadata;
   redirectUris: string;
+  userId: string;
 }
 
 // An OAuth client object used in the application. The fields are in snake_case to match the oidc-provider expectations.
 export interface OAuthClient {
+  userId: string;
   client_id: string;
   client_secret: string | null;
   client_name: string | null;

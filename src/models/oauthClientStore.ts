@@ -1,3 +1,4 @@
+import { formatISO9075 } from "date-fns";
 import { randomBytes } from 'node:crypto';
 import { queryTable } from '@dmptool/utils';
 import type { Config, dbQueryResponse, OAuthClient, OAuthClientRow } from "../types.js";
@@ -49,10 +50,11 @@ export class OauthClientStore {
     redirectUris?: string[],
   ): Promise<OAuthClient | undefined> {
     const newClientId: string = this.generateClientId();
-
-    const insertQuery: string = `INSERT INTO ${clientsTable} (clientId, clientSecret, clientName, applicationType,
-      tokenEndpointAuthMethod, grantTypes, responseTypes, pkce, extraClientMetadata, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const date: string = formatISO9075(new Date());
+    const insertQuery: string = `INSERT INTO ${clientsTable} (clientId, clientSecret, 
+      clientName, applicationType, tokenEndpointAuthMethod, grantTypes, responseTypes, 
+      pkce, extraClientMetadata, active, created, modified, userId)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     const insertValues: unknown[] = [
       newClientId,
       this.generateClientSecret(),
@@ -62,8 +64,11 @@ export class OauthClientStore {
       ["client_credentials"],
       [],
       0,
-      JSON.stringify({ userId, contactName, contactEmail }),
-      1
+      JSON.stringify({ contactName, contactEmail }),
+      1,
+      date,
+      date,
+      userId,
     ];
 
     await queryTable({ ...config.database, logger: config.logger }, insertQuery, insertValues);
@@ -78,7 +83,6 @@ export class OauthClientStore {
         ]);
       }
     }
-
     return await this.findActive(config, newClientId);
   }
 
@@ -91,8 +95,10 @@ export class OauthClientStore {
    */
   async deactivateClient(config: Config, clientId: string): Promise<void> {
     const newClientSecret: string = this.generateClientSecret();
-    const updateQuery: string = `UPDATE ${clientsTable} SET active = FALSE, clientSecret = ? WHERE clientId = ?`;
-    await queryTable({ ...config.database, logger: config.logger }, updateQuery, [newClientSecret, clientId]);
+    const date: string = formatISO9075(new Date());
+    const updateQuery: string = `UPDATE ${clientsTable} SET active = FALSE, clientSecret = ?, 
+      modified = ? WHERE clientId = ?`;
+    await queryTable({ ...config.database, logger: config.logger }, updateQuery, [newClientSecret, date, clientId]);
   }
 
   /**
@@ -136,17 +142,21 @@ export class OauthClientStore {
     }
 
     // Update the client information
-    const updateQuery: string = `UPDATE ${clientsTable} SET clientName = ?, clientSecret = ?, extraClientMetadata = ? WHERE clientId = ?`;
+    const date: string = formatISO9075(new Date());
+    const updateQuery: string = `UPDATE ${clientsTable} SET clientName = ?, clientSecret = ?, 
+      extraClientMetadata = ?, modified = ? WHERE clientId = ?`;
     const extraClientMetadata: Record<string, unknown> = {
       ...existingClient.extraClientMetadata,
       contactName,
       contactEmail,
     };
-    await queryTable(
-      { ...config.database, logger: config.logger },
-      updateQuery,
-      [clientName || existingClient.client_name, clientSecret, JSON.stringify(extraClientMetadata), clientId]
-    );
+    await queryTable({ ...config.database, logger: config.logger }, updateQuery, [
+      clientName || existingClient.client_name,
+      clientSecret,
+      JSON.stringify(extraClientMetadata),
+      date,
+      clientId,
+    ]);
 
     return await this.findActive(config, clientId);
   }
@@ -163,16 +173,44 @@ export class OauthClientStore {
       { ...config.database, logger: config.logger },
       `SELECT c.clientId, c.clientSecret, c.clientName, c.applicationType,
               c.tokenEndpointAuthMethod, c.grantTypes, c.responseTypes, c.pkce,
-              c.extraClientMetadata,
+              c.extraClientMetadata, c.userId,
               GROUP_CONCAT(r.redirectUri SEPARATOR ',') as redirectUris
        FROM ${clientsTable} c
        LEFT JOIN ${redirectUrisTable} r ON r.clientId = c.clientId
        WHERE c.active = TRUE AND c.clientId = ?
        GROUP BY c.clientId, c.clientSecret, c.clientName, c.applicationType,
                 c.tokenEndpointAuthMethod, c.grantTypes, c.responseTypes, c.pkce,
-                c.extraClientMetadata
+                c.extraClientMetadata, c.userId
        ORDER BY c.clientId`,
       [clientId],
+    );
+    if (!response || !Array.isArray(response.results) || !response.results[0]) return undefined;
+    return this.toClient(response.results[0] as OAuthClientRow);
+  }
+
+  /**
+   * Finds one active client for a given user ID. This is used by the DMP Tool UI to
+   * retrieve the client details for the authenticated user.
+   *
+   * @param config The configuration object containing database and logger information
+   * @param userId The user ID of the OAuth client to find
+   * @returns A promise that resolves to the found OAuth client or undefined if not found
+   */
+  async findActiveByUserId(config: Config, userId: string): Promise<OAuthClient | undefined> {
+    const response: dbQueryResponse = await queryTable(
+      { ...config.database, logger: config.logger },
+      `SELECT c.clientId, c.clientSecret, c.clientName, c.applicationType,
+              c.tokenEndpointAuthMethod, c.grantTypes, c.responseTypes, c.pkce,
+              c.extraClientMetadata, c.userId,
+              GROUP_CONCAT(r.redirectUri SEPARATOR ',') as redirectUris
+       FROM ${clientsTable} c
+       LEFT JOIN ${redirectUrisTable} r ON r.clientId = c.clientId
+       WHERE c.active = TRUE AND c.userId = ?
+       GROUP BY c.clientId, c.clientSecret, c.clientName, c.applicationType,
+                c.tokenEndpointAuthMethod, c.grantTypes, c.responseTypes, c.pkce,
+                c.extraClientMetadata, c.userId
+       ORDER BY c.clientId`,
+      [userId],
     );
     if (!response || !Array.isArray(response.results) || !response.results[0]) return undefined;
     return this.toClient(response.results[0] as OAuthClientRow);
@@ -189,14 +227,14 @@ export class OauthClientStore {
       { ...config.database, logger: config.logger },
       `SELECT c.clientId, c.clientSecret, c.clientName, c.applicationType,
               c.tokenEndpointAuthMethod, c.grantTypes, c.responseTypes, c.pkce,
-              c.extraClientMetadata,
+              c.extraClientMetadata, c.userId,
               GROUP_CONCAT(r.redirectUri SEPARATOR ',') as redirectUris
        FROM ${clientsTable} c
        LEFT JOIN ${redirectUrisTable} r ON r.clientId = c.clientId
        WHERE c.active = TRUE
        GROUP BY c.clientId, c.clientSecret, c.clientName, c.applicationType,
                 c.tokenEndpointAuthMethod, c.grantTypes, c.responseTypes, c.pkce,
-                c.extraClientMetadata
+                c.extraClientMetadata, c.userId
        ORDER BY c.clientId`,
     );
 
@@ -215,6 +253,7 @@ export class OauthClientStore {
    */
   private toClient(client: OAuthClientRow): OAuthClient {
     return {
+      userId: client.userId,
       client_id: client.clientId,
       client_secret: client.clientSecret,
       client_name: client.clientName,
