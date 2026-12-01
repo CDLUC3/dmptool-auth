@@ -182,7 +182,6 @@ export interface OAuthClient {
 }
 
 export interface OAuthClientMetadata {
-  userId?: string;       // The user ID of the owner of this client
   contactName?: string;  // The contact name for the client (optional)
   contactEmail?: string; // The contact email for the client (optional)
 }
