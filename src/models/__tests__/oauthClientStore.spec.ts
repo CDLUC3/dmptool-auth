@@ -1,11 +1,13 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 const queryTable = jest.fn<(config: unknown, sql: string, values?: unknown[]) => Promise<unknown>>();
 jest.unstable_mockModule('@dmptool/utils', () => ({ queryTable }));
 const { OauthClientStore } = await import('../oauthClientStore.js');
 
 const config = { database: {}, logger: {} };
+const timestamp = '2025-01-02 03:04:05';
 const clientRow = (overrides: Record<string, unknown> = {}) => ({
+  userId: 'user-1',
   clientId: 'client-id',
   clientSecret: 'client-secret',
   clientName: 'Client',
@@ -14,7 +16,7 @@ const clientRow = (overrides: Record<string, unknown> = {}) => ({
   grantTypes: ['client_credentials'],
   responseTypes: [],
   pkce: 0,
-  extraClientMetadata: { userId: 'user-1', contactName: 'Owner', contactEmail: 'owner@example.test' },
+  extraClientMetadata: { contactName: 'Owner', contactEmail: 'owner@example.test' },
   redirectUris: 'https://client.example.test/callback',
   ...overrides,
 });
@@ -25,12 +27,18 @@ const activeClientResult = (overrides: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   queryTable.mockReset();
+  jest.useFakeTimers().setSystemTime(new Date(2025, 0, 2, 3, 4, 5));
+});
+
+afterEach(() => {
+  jest.useRealTimers();
 });
 
 describe('OauthClientStore', () => {
   it('loads active client metadata and normalized redirect URIs', async () => {
     queryTable.mockResolvedValueOnce({
       results: [{
+        userId: 'user-1',
         clientId: 'web',
         clientSecret: 'secret',
         clientName: 'DMP UI',
@@ -50,6 +58,7 @@ describe('OauthClientStore', () => {
     });
 
     await expect(new OauthClientStore().listActive(config as never)).resolves.toEqual([{
+      userId: 'user-1',
       client_id: 'web',
       client_secret: 'secret',
       client_name: 'DMP UI',
@@ -100,8 +109,11 @@ describe('OauthClientStore', () => {
       ['client_credentials'],
       [],
       0,
-      JSON.stringify({ userId: 'user-1', contactName: 'DMP Support', contactEmail: 'support@example.test' }),
-      1
+      JSON.stringify({ contactName: 'DMP Support', contactEmail: 'support@example.test' }),
+      1,
+      timestamp,
+      timestamp,
+      'user-1',
     ]);
 
     const generatedClientId = insertValues?.[0];
@@ -127,8 +139,11 @@ describe('OauthClientStore', () => {
       ['client_credentials'],
       [],
       0,
-      JSON.stringify({ userId: 'user-1', contactName: 'Owner', contactEmail: 'owner@example.test' }),
-      1
+      JSON.stringify({ contactName: 'Owner', contactEmail: 'owner@example.test' }),
+      1,
+      timestamp,
+      timestamp,
+      'user-1',
     ]);
   });
 
@@ -179,7 +194,9 @@ describe('OauthClientStore', () => {
     expect(queryTable.mock.calls[1]?.[1]).toContain('DELETE FROM oauth_client_redirect_uris');
     expect(queryTable.mock.calls[1]?.[2]).toEqual(['client-id']);
     expect(queryTable.mock.calls[2]?.[2]).toEqual(['client-id', 'https://new.example.test/callback']);
-    expect(queryTable.mock.calls[3]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, clientSecret = ?, extraClientMetadata = ? WHERE clientId = ?');
+    expect(queryTable.mock.calls[3]?.[1].replace(/\s+/g, ' ')).toBe(
+      'UPDATE oauth_clients SET clientName = ?, clientSecret = ?, extraClientMetadata = ?, modified = ? WHERE clientId = ?',
+    );
     expect(queryTable.mock.calls[3]?.[2]).toEqual([
       'Updated Client',
       'client-secret',
@@ -189,6 +206,7 @@ describe('OauthClientStore', () => {
         contactEmail: 'new@example.test',
         extra: 'retained',
       }),
+      timestamp,
       'client-id',
     ]);
   });
@@ -208,7 +226,16 @@ describe('OauthClientStore', () => {
     );
 
     expect(queryTable).toHaveBeenCalledTimes(3);
-    expect(queryTable.mock.calls[1]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, clientSecret = ?, extraClientMetadata = ? WHERE clientId = ?');
+    expect(queryTable.mock.calls[1]?.[1].replace(/\s+/g, ' ')).toBe(
+      'UPDATE oauth_clients SET clientName = ?, clientSecret = ?, extraClientMetadata = ?, modified = ? WHERE clientId = ?',
+    );
+    expect(queryTable.mock.calls[1]?.[2]).toEqual([
+      'Client',
+      'client-secret',
+      JSON.stringify({ contactName: 'New Owner', contactEmail: 'new@example.test' }),
+      timestamp,
+      'client-id',
+    ]);
   });
 
   it('rejects updates when the active client does not exist', async () => {
@@ -229,11 +256,12 @@ describe('OauthClientStore', () => {
 
     await new OauthClientStore().deactivateClient(config as never, 'client-123');
 
-    expect(queryTable.mock.calls[0]?.[1]).toContain(
-      'UPDATE oauth_clients SET active = FALSE, clientSecret = ? WHERE clientId = ?',
+    expect(queryTable.mock.calls[0]?.[1].replace(/\s+/g, ' ')).toBe(
+      'UPDATE oauth_clients SET active = FALSE, clientSecret = ?, modified = ? WHERE clientId = ?',
     );
     expect(queryTable.mock.calls[0]?.[2]).toEqual([
       expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      timestamp,
       'client-123',
     ]);
   });
@@ -305,5 +333,96 @@ describe('OauthClientStore', () => {
     queryTable.mockResolvedValueOnce({ results: [], fields: [] });
 
     await expect(new OauthClientStore().findActive(config as never, 'missing')).resolves.toBeUndefined();
+  });
+
+  it('finds an active client by user ID and maps its fields', async () => {
+    queryTable.mockResolvedValueOnce(activeClientResult({
+      userId: 'user-42',
+      redirectUris: 'https://one.example.test/callback,https://two.example.test/callback',
+    }));
+
+    await expect(new OauthClientStore().findActiveByUserId(config as never, 'user-42')).resolves.toEqual({
+      userId: 'user-42',
+      client_id: 'client-id',
+      client_secret: 'client-secret',
+      client_name: 'Client',
+      application_type: 'web',
+      token_endpoint_auth_method: 'client_secret_basic',
+      grant_types: ['client_credentials'],
+      response_types: [],
+      pkce: false,
+      extraClientMetadata: { contactName: 'Owner', contactEmail: 'owner@example.test' },
+      redirect_uris: ['https://one.example.test/callback', 'https://two.example.test/callback'],
+    });
+    expect(queryTable).toHaveBeenCalledWith(
+      { logger: config.logger },
+      expect.stringContaining('c.active = TRUE AND c.userId = ?'),
+      ['user-42'],
+    );
+  });
+
+  it.each([
+    undefined,
+    { results: undefined, fields: [] },
+    { results: {}, fields: [] },
+    { results: [], fields: [] },
+  ])('returns undefined for unusable user lookup results: %p', async (response) => {
+    queryTable.mockResolvedValueOnce(response);
+    await expect(new OauthClientStore().findActiveByUserId(config as never, 'user-1')).resolves.toBeUndefined();
+  });
+
+  it.each([
+    undefined,
+    { results: undefined, fields: [] },
+    { results: {}, fields: [] },
+  ])('returns undefined for unusable client lookup results: %p', async (response) => {
+    queryTable.mockResolvedValueOnce(response);
+    await expect(new OauthClientStore().findActive(config as never, 'client-id')).resolves.toBeUndefined();
+  });
+
+  it('lists multiple active clients with their owners', async () => {
+    queryTable.mockResolvedValueOnce({
+      results: [clientRow(), clientRow({ clientId: 'second', userId: 'user-2', redirectUris: null })],
+      fields: [],
+    });
+
+    await expect(new OauthClientStore().listActive(config as never)).resolves.toEqual([
+      expect.objectContaining({ client_id: 'client-id', userId: 'user-1' }),
+      expect.objectContaining({ client_id: 'second', userId: 'user-2', redirect_uris: [] }),
+    ]);
+    expect(queryTable).toHaveBeenCalledWith(
+      { logger: config.logger },
+      expect.stringContaining('WHERE c.active = TRUE'),
+    );
+  });
+
+  it('omits redirect inserts when adding an empty URI list', async () => {
+    queryTable.mockResolvedValueOnce({}).mockResolvedValueOnce(activeClientResult());
+
+    await new OauthClientStore().addClient(config as never, 'user-1', 'Owner', 'owner@example.test', '', []);
+
+    expect(queryTable).toHaveBeenCalledTimes(2);
+    expect(queryTable.mock.calls[0]?.[2]?.[2]).toBe('Unknown Client');
+  });
+
+  it('removes all redirect URIs when updating with an empty list', async () => {
+    queryTable
+      .mockResolvedValueOnce(activeClientResult())
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(activeClientResult({ redirectUris: null }));
+
+    await expect(new OauthClientStore().updateClient(
+      config as never,
+      'client-id',
+      'client-secret',
+      'Owner',
+      'owner@example.test',
+      '',
+      [],
+    )).resolves.toMatchObject({ redirect_uris: [] });
+    expect(queryTable).toHaveBeenCalledTimes(4);
+    expect(queryTable.mock.calls[1]?.[1]).toContain('DELETE FROM oauth_client_redirect_uris');
+    expect(queryTable.mock.calls[2]?.[2]?.[0]).toBe('Client');
   });
 });

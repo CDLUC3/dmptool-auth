@@ -184,11 +184,12 @@ export class MockMySqlStore {
     }
 
     if (sql.startsWith('INSERT INTO oauth_clients')) {
-      const [clientId, clientSecret, clientName, applicationType, authMethod, grantTypes, responseTypes, pkce, metadata] =
-        values;
+      const [clientId, clientSecret, clientName, applicationType, authMethod, grantTypes, responseTypes, pkce, metadata,
+        , , , userId] = values;
       this.oauthClients.set(String(clientId), {
         active: true,
         client: {
+          userId: String(userId),
           client_id: String(clientId),
           client_secret: nullableString(clientSecret),
           client_name: nullableString(clientName),
@@ -216,25 +217,29 @@ export class MockMySqlStore {
       return result(1);
     }
     if (sql.startsWith('UPDATE oauth_clients SET active = FALSE')) {
-      const record = this.oauthClients.get(String(values[1]));
+      const record = this.oauthClients.get(String(values[2]));
       if (!record) return result(0);
       record.active = false;
       record.client.client_secret = nullableString(values[0]);
       return result(1);
     }
     if (sql.startsWith('UPDATE oauth_clients SET clientName = ?')) {
-      const record = this.oauthClients.get(String(values[2]));
+      const record = this.oauthClients.get(String(values[4]));
       if (!record) return result(0);
       record.client.client_name = nullableString(values[0]);
-      record.client.extraClientMetadata = JSON.parse(String(values[1])) as OAuthClient['extraClientMetadata'];
+      record.client.client_secret = nullableString(values[1]);
+      record.client.extraClientMetadata = JSON.parse(String(values[2])) as OAuthClient['extraClientMetadata'];
       return result(1);
     }
 
     if (sql.startsWith('SELECT c.clientId')) {
       const clientId = sql.includes('c.clientId = ?') ? String(values[0]) : undefined;
+      const userId = sql.includes('c.userId = ?') ? String(values[0]) : undefined;
       const clients = [...this.oauthClients.values()]
-        .filter((record) => record.active && (!clientId || record.client.client_id === clientId))
+        .filter((record) => record.active && (!clientId || record.client.client_id === clientId)
+          && (!userId || record.client.userId === userId))
         .map(({ client }) => ({
+          userId: client.userId,
           clientId: client.client_id,
           clientSecret: client.client_secret,
           clientName: client.client_name,

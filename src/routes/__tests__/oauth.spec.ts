@@ -96,6 +96,7 @@ const createRouteHarness = (promptName = 'login') => {
 };
 
 const ownedClient = {
+  userId: 'user-1',
   client_id: 'client-1',
   client_secret: 'secret',
   client_name: 'Client',
@@ -104,7 +105,7 @@ const ownedClient = {
   grant_types: ['client_credentials'],
   response_types: [],
   pkce: false,
-  extraClientMetadata: { userId: 'user-1', contactName: 'Owner', contactEmail: 'owner@example.test' },
+  extraClientMetadata: { contactName: 'Owner', contactEmail: 'owner@example.test' },
   redirect_uris: ['https://client.example.test/callback'],
 };
 
@@ -228,30 +229,36 @@ describe('OAuth routes', () => {
 
   it('authorizes client lookup and restricts results to the owning user', async () => {
     const harness = createRouteHarness();
-    const findActive = jest.spyOn(OauthClientStore.prototype, 'findActive');
+    const findActive = jest.spyOn(OauthClientStore.prototype, 'findActiveByUserId');
 
-    const unauthenticated = await request(harness.app).get('/oauth-client/client-1');
+    const unauthenticated = await request(harness.app).get('/oauth-clients/user-1');
     expect(unauthenticated.body).toEqual({ error: 'Unauthorized' });
     expect(unauthenticated.status).toBe(401);
+    expect(findActive).not.toHaveBeenCalled();
 
     findActive.mockResolvedValueOnce(undefined);
-    await request(harness.app).get('/oauth-client/missing').set('Cookie', 'access=valid')
+    await request(harness.app).get('/oauth-clients/missing').set('Cookie', 'access=valid')
       .expect(404, { error: 'Client not found' });
 
     findActive.mockResolvedValueOnce({
       ...ownedClient,
-      extraClientMetadata: { ...ownedClient.extraClientMetadata, userId: 'other-user' },
+      userId: 'other-user',
     });
-    await request(harness.app).get('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).get('/oauth-clients/other-user').set('Cookie', 'access=valid')
       .expect(404, { error: 'Client not found' });
 
     findActive.mockResolvedValueOnce(ownedClient);
-    await request(harness.app).get('/oauth-client/client-1').set('Cookie', 'access=valid')
+    await request(harness.app).get('/oauth-clients/user-1').set('Cookie', 'access=valid')
       .expect(200, { success: true, client: ownedClient });
+    expect(findActive).toHaveBeenLastCalledWith(expect.anything(), 'user-1');
 
     harness.verifyAccessToken.mockRejectedValueOnce(new Error("token verification failed") as never);
-    await request(harness.app).get('/oauth-client/client-1').set('Cookie', 'access=invalid')
+    await request(harness.app).get('/oauth-clients/user-1').set('Cookie', 'access=invalid')
       .expect(500, { message: 'token verification failed' });
+
+    findActive.mockRejectedValueOnce(new Error('client lookup failed'));
+    await request(harness.app).get('/oauth-clients/user-1').set('Cookie', 'access=valid')
+      .expect(500, { message: 'client lookup failed' });
   });
 
   it('validates and registers OAuth clients for authenticated users', async () => {
@@ -311,7 +318,7 @@ describe('OAuth routes', () => {
 
     findActive.mockResolvedValueOnce({
       ...ownedClient,
-      extraClientMetadata: { ...ownedClient.extraClientMetadata, userId: 'other-user' },
+      userId: 'other-user',
     });
     await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
@@ -321,7 +328,7 @@ describe('OAuth routes', () => {
     updateClient.mockResolvedValueOnce(ownedClient);
     await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
       .send({ contactName: 'New Owner', contactEmail: 'new@example.test', clientName: 'New Client', clientSecret: 'client-secret' })
-      .expect(200, { success: true, updatedClient: ownedClient });
+      .expect(200, { success: true, client: ownedClient });
     expect(updateClient).toHaveBeenCalledWith(
       expect.objectContaining({ tokens: expect.anything() }),
       'client-1',
@@ -353,6 +360,11 @@ describe('OAuth routes', () => {
     await request(harness.app).delete('/oauth-clients/missing').set('Cookie', 'access=valid')
       .expect(404, { error: 'Client not found' });
 
+    findActive.mockResolvedValueOnce({ ...ownedClient, userId: 'other-user' });
+    await request(harness.app).delete('/oauth-clients/client-1').set('Cookie', 'access=valid')
+      .expect(404, { error: 'Client not found' });
+    expect(deactivateClient).not.toHaveBeenCalled();
+
     findActive.mockResolvedValueOnce(ownedClient);
     deactivateClient.mockResolvedValueOnce(undefined);
     await request(harness.app).delete('/oauth-clients/client-1').set('Cookie', 'access=valid')
@@ -368,9 +380,80 @@ describe('OAuth routes', () => {
       .expect(500, { error: "Unable to deactivate client at this time." });
   });
 
+  it('creates, retrieves, updates, and deactivates a client through the application', async () => {
+    const { app } = await buildApp();
+    const agent = request.agent(app);
+    const csrf = async (): Promise<string> =>
+      (await agent.get('/csrf').expect(200)).headers['x-csrf-token'] as string;
+
+    await agent.post('/sign-up').set('X-CSRF-Token', await csrf()).send({
+      email: 'owner@example.test',
+      password: 'Passw0rd!',
+      givenName: 'Owner',
+      surName: 'Example',
+      acceptedTerms: 'true',
+    }).expect(201);
+
+    const registered = await agent.post('/oauth-clients').set('X-CSRF-Token', await csrf()).send({
+      contactName: 'Owner',
+      contactEmail: 'owner@example.test',
+      clientName: 'Client',
+      redirectUris: ['https://client.example.test/callback'],
+    }).expect(201);
+    expect(registered.body.client).toMatchObject({
+      userId: '1',
+      client_id: expect.any(String),
+      client_secret: expect.any(String),
+      redirect_uris: ['https://client.example.test/callback'],
+    });
+    const { client_id: clientId, client_secret: clientSecret } = registered.body.client;
+
+    await agent.get('/oauth-clients/1').expect(200).expect((response) => {
+      expect(response.body.client).toMatchObject({ client_id: clientId, userId: '1' });
+    });
+
+    const otherAgent = request.agent(app);
+    const otherCsrf = async (): Promise<string> =>
+      (await otherAgent.get('/csrf').expect(200)).headers['x-csrf-token'] as string;
+    await otherAgent.post('/sign-up').set('X-CSRF-Token', await otherCsrf()).send({
+      email: 'other@example.test',
+      password: 'Passw0rd!',
+      givenName: 'Other',
+      surName: 'Example',
+      acceptedTerms: 'true',
+    }).expect(201);
+    await otherAgent.get('/oauth-clients/1').expect(404, { error: 'Client not found' });
+    await otherAgent.put(`/oauth-clients/${clientId}`).set('X-CSRF-Token', await otherCsrf()).send({
+      clientSecret,
+      contactName: 'Other',
+      contactEmail: 'other@example.test',
+    }).expect(404, { error: 'Client not found' });
+    await otherAgent.delete(`/oauth-clients/${clientId}`).set('X-CSRF-Token', await otherCsrf())
+      .expect(404, { error: 'Client not found' });
+
+    await agent.put(`/oauth-clients/${clientId}`).set('X-CSRF-Token', await csrf()).send({
+      clientSecret,
+      contactName: 'Updated Owner',
+      contactEmail: 'updated@example.test',
+      clientName: 'Updated Client',
+      redirectUris: ['https://updated.example.test/callback'],
+    }).expect(200).expect((response) => {
+      expect(response.body.client).toMatchObject({
+        client_id: clientId,
+        client_name: 'Updated Client',
+        extraClientMetadata: { contactName: 'Updated Owner', contactEmail: 'updated@example.test' },
+        redirect_uris: ['https://updated.example.test/callback'],
+      });
+    });
+    await agent.delete(`/oauth-clients/${clientId}`).set('X-CSRF-Token', await csrf())
+      .expect(200, { success: true });
+    await agent.get('/oauth-clients/1').expect(404, { error: 'Client not found' });
+  });
+
   it('resolves database OAuth clients after the provider has started', async () => {
     const { app } = await buildApp();
     database.addOauthClient({
+      userId: 'user-1',
       client_id: "external",
       client_secret: "secret",
       client_name: "External integration",
@@ -410,6 +493,7 @@ describe('OAuth routes', () => {
     try {
       const { app } = await buildApp();
       database.addOauthClient({
+        userId: 'user-1',
         client_id: "external-ui",
         client_secret: "secret",
         client_name: "External UI integration",
@@ -441,6 +525,7 @@ describe('OAuth routes', () => {
     const { app, users } = await buildApp();
     const agent = request.agent(app);
     const client = {
+      userId: 'user-1',
       client_id: "external",
       client_secret: "secret",
       client_name: "External integration",
