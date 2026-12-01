@@ -157,6 +157,7 @@ describe('OauthClientStore', () => {
     const client = await new OauthClientStore().updateClient(
       config as never,
       'client-id',
+      'client-secret',
       'New Owner',
       'new@example.test',
       'Updated Client',
@@ -198,6 +199,7 @@ describe('OauthClientStore', () => {
     await new OauthClientStore().updateClient(
       config as never,
       'client-id',
+      'client-secret',
       'New Owner',
       'new@example.test',
     );
@@ -212,6 +214,7 @@ describe('OauthClientStore', () => {
     await expect(new OauthClientStore().updateClient(
       config as never,
       'missing',
+      'client-secret',
       'Owner',
       'owner@example.test',
     )).rejects.toThrow('Client with ID missing not found');

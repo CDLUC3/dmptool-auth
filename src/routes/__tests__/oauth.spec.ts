@@ -320,11 +320,12 @@ describe('OAuth routes', () => {
     findActive.mockResolvedValueOnce(ownedClient);
     updateClient.mockResolvedValueOnce(ownedClient);
     await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
-      .send({ contactName: 'New Owner', contactEmail: 'new@example.test', clientName: 'New Client' })
+      .send({ contactName: 'New Owner', contactEmail: 'new@example.test', clientName: 'New Client', clientSecret: 'client-secret' })
       .expect(200, { success: true, updatedClient: ownedClient });
     expect(updateClient).toHaveBeenCalledWith(
       expect.objectContaining({ tokens: expect.anything() }),
       'client-1',
+      'client-secret',
       'New Owner',
       'new@example.test',
       'New Client',

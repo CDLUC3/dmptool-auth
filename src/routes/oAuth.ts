@@ -1,5 +1,5 @@
 import type { Express, NextFunction, Request, Response } from "express";
-import type { AddOAuthClientInput, Config, OAuthClient, TokenClaims } from "../types.js";
+import type { AddOAuthClientInput, Config, OAuthClient, TokenClaims, UpdateOAuthClientInput } from "../types.js";
 import type { Grant, Interaction, Provider, UnknownObject } from "oidc-provider";
 import { handleUserAuthErrors, stringArray } from "../utils.js";
 import type { UserStore } from "../models/userStore.js";
@@ -271,7 +271,7 @@ export const oAuthRoutes = (
         }
 
         // Make sure the request body contains the required contact information
-        const { contactName, contactEmail, clientName, redirectUris } = request.body as AddOAuthClientInput;
+        const { contactName, contactEmail, clientName, clientSecret, redirectUris } = request.body as UpdateOAuthClientInput;
         if (!contactName || !contactEmail) {
           config.logger.debug("OIDC client - missing contact information");
           response.status(400).json({ error: "Contact name and email are required" });
@@ -296,6 +296,7 @@ export const oAuthRoutes = (
         const updatedClient = await clientStore.updateClient(
           config,
           client.client_id,
+          clientSecret,
           contactName,
           contactEmail,
           clientName,

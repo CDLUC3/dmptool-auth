@@ -99,6 +99,7 @@ export class OauthClientStore {
    *
    * @param config The configuration object containing database and logger information
    * @param clientId The client ID of the OAuth client to update
+   * @param clientSecret The client secret of the OAuth client to update (used for authentication)
    * @param contactName The new contact name for the OAuth client
    * @param contactEmail The new contact email for the OAuth client
    * @param clientName (Optional) The new client name for the OAuth client
@@ -108,6 +109,7 @@ export class OauthClientStore {
   async updateClient(
     config: Config,
     clientId: string,
+    clientSecret: string,
     contactName: string,
     contactEmail: string,
     clientName?: string,

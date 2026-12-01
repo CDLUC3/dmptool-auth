@@ -193,6 +193,15 @@ export interface AddOAuthClientInput {
   redirectUris?: string[]; // The redirect URIs for the client (optional)
 }
 
+// The input for updating an OAuth client.
+export interface UpdateOAuthClientInput {
+  contactName: string; // The contact name for the client
+  contactEmail: string; // The contact email for the client
+  clientSecret: string; // The client secret for the client (required for authentication)
+  clientName?: string; // The name of the client (optional)
+  redirectUris?: string[]; // The redirect URIs for the client (optional)
+}
+
 // The data stored in the cache for a refresh token. This includes the user ID, the JWT ID (jti) of the access token,
 // and the token version.
 export interface RefreshTokenData {
