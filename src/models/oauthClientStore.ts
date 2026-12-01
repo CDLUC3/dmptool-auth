@@ -51,7 +51,7 @@ export class OauthClientStore {
     const newClientId: string = this.generateClientId();
 
     const insertQuery: string = `INSERT INTO ${clientsTable} (clientId, clientSecret, clientName, applicationType,
-      tokenEndpointAuthMethod, grantTypes, responseTypes, pkce, extraClientMetadata)
+      tokenEndpointAuthMethod, grantTypes, responseTypes, pkce, extraClientMetadata, active)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     const insertValues: unknown[] = [
       newClientId,
@@ -63,6 +63,7 @@ export class OauthClientStore {
       [],
       0,
       JSON.stringify({ userId, contactName, contactEmail }),
+      1
     ];
 
     await queryTable({ ...config.database, logger: config.logger }, insertQuery, insertValues);
@@ -135,7 +136,7 @@ export class OauthClientStore {
     }
 
     // Update the client information
-    const updateQuery: string = `UPDATE ${clientsTable} SET clientName = ?, extraClientMetadata = ? WHERE clientId = ?`;
+    const updateQuery: string = `UPDATE ${clientsTable} SET clientName = ?, clientSecret = ?, extraClientMetadata = ? WHERE clientId = ?`;
     const extraClientMetadata: Record<string, unknown> = {
       ...existingClient.extraClientMetadata,
       contactName,
@@ -144,7 +145,7 @@ export class OauthClientStore {
     await queryTable(
       { ...config.database, logger: config.logger },
       updateQuery,
-      [clientName || existingClient.client_name, JSON.stringify(extraClientMetadata), clientId]
+      [clientName || existingClient.client_name, clientSecret, JSON.stringify(extraClientMetadata), clientId]
     );
 
     return await this.findActive(config, clientId);

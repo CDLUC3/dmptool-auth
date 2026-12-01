@@ -101,6 +101,7 @@ describe('OauthClientStore', () => {
       [],
       0,
       JSON.stringify({ userId: 'user-1', contactName: 'DMP Support', contactEmail: 'support@example.test' }),
+      1
     ]);
 
     const generatedClientId = insertValues?.[0];
@@ -127,6 +128,7 @@ describe('OauthClientStore', () => {
       [],
       0,
       JSON.stringify({ userId: 'user-1', contactName: 'Owner', contactEmail: 'owner@example.test' }),
+      1
     ]);
   });
 
@@ -177,9 +179,10 @@ describe('OauthClientStore', () => {
     expect(queryTable.mock.calls[1]?.[1]).toContain('DELETE FROM oauth_client_redirect_uris');
     expect(queryTable.mock.calls[1]?.[2]).toEqual(['client-id']);
     expect(queryTable.mock.calls[2]?.[2]).toEqual(['client-id', 'https://new.example.test/callback']);
-    expect(queryTable.mock.calls[3]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, extraClientMetadata = ?');
+    expect(queryTable.mock.calls[3]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, clientSecret = ?, extraClientMetadata = ? WHERE clientId = ?');
     expect(queryTable.mock.calls[3]?.[2]).toEqual([
       'Updated Client',
+      'client-secret',
       JSON.stringify({
         userId: 'user-1',
         contactName: 'New Owner',
@@ -205,7 +208,7 @@ describe('OauthClientStore', () => {
     );
 
     expect(queryTable).toHaveBeenCalledTimes(3);
-    expect(queryTable.mock.calls[1]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, extraClientMetadata = ?');
+    expect(queryTable.mock.calls[1]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, clientSecret = ?, extraClientMetadata = ? WHERE clientId = ?');
   });
 
   it('rejects updates when the active client does not exist', async () => {
