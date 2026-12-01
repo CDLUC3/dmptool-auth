@@ -52,7 +52,7 @@ export class OauthClientStore {
 
     const insertQuery: string = `INSERT INTO ${clientsTable} (clientId, clientSecret, clientName, applicationType,
       tokenEndpointAuthMethod, grantTypes, responseTypes, pkce, extraClientMetadata, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     const insertValues: unknown[] = [
       newClientId,
       this.generateClientSecret(),
