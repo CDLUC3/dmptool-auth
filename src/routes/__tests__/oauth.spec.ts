@@ -287,9 +287,11 @@ describe('OAuth routes', () => {
     );
 
     addClient.mockRejectedValueOnce(new Error('database unavailable'));
-    await request(harness.app).post('/oauth-clients').set('Cookie', 'access=valid')
-      .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
-      .expect(500, { message: 'database unavailable' });
+    await request(harness.app)
+      .post("/oauth-clients")
+      .set("Cookie", "access=valid")
+      .send({ contactName: "Owner", contactEmail: "owner@example.test" })
+      .expect(500, { error: "Unable to add new client at this time." });
   });
 
   it('validates ownership and updates OAuth client contact details', async () => {
@@ -331,9 +333,11 @@ describe('OAuth routes', () => {
 
     findActive.mockResolvedValueOnce(ownedClient);
     updateClient.mockRejectedValueOnce(new Error('update failed'));
-    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
-      .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
-      .expect(500, { message: 'update failed' });
+    await request(harness.app)
+      .put("/oauth-clients/client-1")
+      .set("Cookie", "access=valid")
+      .send({ contactName: "Owner", contactEmail: "owner@example.test" })
+      .expect(500, { error: "Unable to update client at this time." });
   });
 
   it('validates ownership and deactivates OAuth clients', async () => {
@@ -360,7 +364,7 @@ describe('OAuth routes', () => {
     findActive.mockResolvedValueOnce(ownedClient);
     deactivateClient.mockRejectedValueOnce(new Error('deactivation failed'));
     await request(harness.app).delete('/oauth-clients/client-1').set('Cookie', 'access=valid')
-      .expect(500, { message: 'deactivation failed' });
+      .expect(500, { error: "Unable to deactivate client at this time." });
   });
 
   it('resolves database OAuth clients after the provider has started', async () => {

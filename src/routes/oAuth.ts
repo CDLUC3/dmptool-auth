@@ -200,7 +200,7 @@ export const oAuthRoutes = (
    */
   app.post(
     "/oauth-clients",
-    async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+    async (request: Request, response: Response): Promise<void> => {
       try {
         // Make sure the caller has an authenticated session
         const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
@@ -238,7 +238,7 @@ export const oAuthRoutes = (
         response.status(201).json({ success: true, client });
       } catch (error) {
         config.logger.error({ error }, "OIDC client - error registering client");
-        next(error);
+        response.status(500).json({ error: "Unable to add new client at this time." });
       }
     },
   );
@@ -254,7 +254,7 @@ export const oAuthRoutes = (
    */
   app.put(
     "/oauth-clients/:clientId",
-    async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+    async (request: Request, response: Response): Promise<void> => {
       try {
         const { clientId } = request.params;
         if (!clientId) {
@@ -306,7 +306,7 @@ export const oAuthRoutes = (
         response.status(200).json({ success: true, updatedClient });
       } catch (error) {
         config.logger.error({ error }, "OIDC client - error rotating secret");
-        next(error);
+        response.status(500).json({ error: "Unable to update client at this time." });
       }
     },
   );
@@ -322,7 +322,7 @@ export const oAuthRoutes = (
    */
   app.delete(
     "/oauth-clients/:clientId",
-    async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+    async (request: Request, response: Response): Promise<void> => {
       try {
         const { clientId } = request.params;
         if (!clientId) {
@@ -359,7 +359,7 @@ export const oAuthRoutes = (
         response.status(200).json({ success: true });
       } catch (error) {
         config.logger.error({ error }, "OIDC client - error deactivating client");
-        next(error);
+        response.status(500).json({ error: "Unable to deactivate client at this time." });
       }
     },
   );
