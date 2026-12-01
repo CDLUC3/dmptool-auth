@@ -170,8 +170,6 @@ export interface OAuthClient {
   client_id: string;
   client_secret: string | null;
   client_name: string | null;
-  contact_name: string | null;
-  contact_email: string | null;
   application_type: string;
   token_endpoint_auth_method: string;
   grant_types: unknown;
@@ -182,8 +180,17 @@ export interface OAuthClient {
 }
 
 export interface OAuthClientMetadata {
-  contactName?: string;
-  contactEmail?: string;
+  userId?: string;       // The user ID of the owner of this client
+  contactName?: string;  // The contact name for the client (optional)
+  contactEmail?: string; // The contact email for the client (optional)
+}
+
+// The input for adding a new OAuth client. This is used when registering a new client with the auth service.
+export interface AddOAuthClientInput {
+  contactName: string;  // The contact name for the client
+  contactEmail: string; // The contact email for the client
+  clientName?: string;  // The name of the client (optional)
+  redirectUris?: string[]; // The redirect URIs for the client (optional)
 }
 
 // The data stored in the cache for a refresh token. This includes the user ID, the JWT ID (jti) of the access token,

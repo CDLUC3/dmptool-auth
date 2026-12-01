@@ -5,6 +5,23 @@ jest.unstable_mockModule('@dmptool/utils', () => ({ queryTable }));
 const { OauthClientStore } = await import('../oauthClientStore.js');
 
 const config = { database: {}, logger: {} };
+const clientRow = (overrides: Record<string, unknown> = {}) => ({
+  clientId: 'client-id',
+  clientSecret: 'client-secret',
+  clientName: 'Client',
+  applicationType: 'web',
+  tokenEndpointAuthMethod: 'client_secret_basic',
+  grantTypes: ['client_credentials'],
+  responseTypes: [],
+  pkce: 0,
+  extraClientMetadata: { userId: 'user-1', contactName: 'Owner', contactEmail: 'owner@example.test' },
+  redirectUris: 'https://client.example.test/callback',
+  ...overrides,
+});
+const activeClientResult = (overrides: Record<string, unknown> = {}) => ({
+  results: [clientRow(overrides)],
+  fields: [],
+});
 
 beforeEach(() => {
   queryTable.mockReset();
@@ -36,8 +53,6 @@ describe('OauthClientStore', () => {
       client_id: 'web',
       client_secret: 'secret',
       client_name: 'DMP UI',
-      contact_name: 'DMP Support',
-      contact_email: 'support@example.test',
       application_type: 'web',
       token_endpoint_auth_method: 'client_secret_basic',
       grant_types: ['authorization_code', 'refresh_token'],
@@ -52,26 +67,27 @@ describe('OauthClientStore', () => {
     }]);
   });
 
-  it('adds a client with cryptographically random credentials and its redirect URIs', async () => {
-    queryTable.mockResolvedValue({});
-    const newClient = {
-      client_id: '',
-      client_secret: null,
-      client_name: 'DMP UI',
-      contact_name: 'DMP Support',
-      contact_email: 'support@example.test',
-      application_type: 'web',
-      token_endpoint_auth_method: 'client_secret_basic',
-      grant_types: ['authorization_code'],
-      response_types: ['code'],
-      pkce: true,
-      extraClientMetadata: { contactName: 'DMP Support', contactEmail: 'support@example.test' },
-      redirect_uris: ['https://app.example.test/callback', 'https://app.example.test/alternate-callback'],
-    };
+  it('adds an owned client, inserts its redirect URIs, and returns it', async () => {
+    queryTable
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(activeClientResult());
 
-    await new OauthClientStore().addClient(config as never, newClient);
+    const client = await new OauthClientStore().addClient(
+      config as never,
+      'user-1',
+      'DMP Support',
+      'support@example.test',
+      'DMP UI',
+      ['https://app.example.test/callback', 'https://app.example.test/alternate-callback'],
+    );
 
-    expect(queryTable).toHaveBeenCalledTimes(3);
+    expect(client).toMatchObject({
+      client_id: 'client-id',
+      client_secret: 'client-secret',
+    });
+    expect(queryTable).toHaveBeenCalledTimes(4);
     const [dbConfig, insertQuery, insertValues] = queryTable.mock.calls[0]!;
     expect(dbConfig).toEqual({ logger: config.logger });
     expect(insertQuery).toContain('INSERT INTO oauth_clients');
@@ -81,62 +97,125 @@ describe('OauthClientStore', () => {
       'DMP UI',
       'web',
       'client_secret_basic',
-      ['authorization_code'],
-      ['code'],
-      1,
-      JSON.stringify(newClient.extraClientMetadata),
-    ]);
-
-    const clientId = insertValues?.[0];
-    expect(clientId).not.toEqual(insertValues?.[1]);
-    expect(queryTable.mock.calls[1]?.[1]).toContain('INSERT INTO oauth_client_redirect_uris');
-    expect(queryTable.mock.calls[1]?.[2]).toEqual([clientId, newClient.redirect_uris[0]]);
-    expect(queryTable.mock.calls[2]?.[2]).toEqual([clientId, newClient.redirect_uris[1]]);
-  });
-
-  it('adds clients with defaults and without redirect URI inserts', async () => {
-    queryTable.mockResolvedValue({});
-    const newClient = {
-      client_id: '',
-      client_secret: null,
-      client_name: null,
-      contact_name: 'Owner',
-      contact_email: null,
-      application_type: '',
-      token_endpoint_auth_method: '',
-      grant_types: [],
-      response_types: [],
-      pkce: false,
-      extraClientMetadata: {},
-      redirect_uris: [],
-    };
-
-    await new OauthClientStore().addClient(config as never, newClient);
-
-    expect(queryTable).toHaveBeenCalledTimes(1);
-    expect(queryTable.mock.calls[0]?.[2]).toEqual([
-      expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
-      expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
-      'Owner',
-      'web',
-      'client_secret_basic',
-      [],
+      ['client_credentials'],
       [],
       0,
-      '{}',
+      JSON.stringify({ userId: 'user-1', contactName: 'DMP Support', contactEmail: 'support@example.test' }),
+    ]);
+
+    const generatedClientId = insertValues?.[0];
+    expect(generatedClientId).not.toEqual(insertValues?.[1]);
+    expect(queryTable.mock.calls[1]?.[1]).toContain('INSERT INTO oauth_client_redirect_uris');
+    expect(queryTable.mock.calls[1]?.[2]).toEqual([generatedClientId, 'https://app.example.test/callback']);
+    expect(queryTable.mock.calls[2]?.[2]).toEqual([generatedClientId, 'https://app.example.test/alternate-callback']);
+    expect(queryTable.mock.calls[3]?.[2]).toEqual([generatedClientId]);
+  });
+
+  it('uses the default client name and omits redirect inserts when no URIs are supplied', async () => {
+    queryTable.mockResolvedValueOnce({}).mockResolvedValueOnce(activeClientResult({ clientName: 'Unknown Client' }));
+
+    await new OauthClientStore().addClient(config as never, 'user-1', 'Owner', 'owner@example.test');
+
+    expect(queryTable).toHaveBeenCalledTimes(2);
+    expect(queryTable.mock.calls[0]?.[2]).toEqual([
+      expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      'Unknown Client',
+      'web',
+      'client_secret_basic',
+      ['client_credentials'],
+      [],
+      0,
+      JSON.stringify({ userId: 'user-1', contactName: 'Owner', contactEmail: 'owner@example.test' }),
     ]);
   });
 
-  it('refreshes a client secret using a cryptographically random value', async () => {
-    queryTable.mockResolvedValue({});
+  it('updates client contact details and redirect URIs while retaining existing metadata', async () => {
+    queryTable
+      .mockResolvedValueOnce(activeClientResult({
+        extraClientMetadata: {
+          userId: 'user-1',
+          contactName: 'Old Owner',
+          contactEmail: 'old@example.test',
+          extra: 'retained',
+        },
+      }))
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(activeClientResult({
+        clientName: 'Updated Client',
+        extraClientMetadata: {
+          userId: 'user-1',
+          contactName: 'New Owner',
+          contactEmail: 'new@example.test',
+          extra: 'retained',
+        },
+        redirectUris: 'https://new.example.test/callback',
+      }));
 
-    await new OauthClientStore().refreshClientSecret(config as never, 'client-123');
+    const client = await new OauthClientStore().updateClient(
+      config as never,
+      'client-id',
+      'New Owner',
+      'new@example.test',
+      'Updated Client',
+      ['https://new.example.test/callback'],
+    );
 
-    expect(queryTable.mock.calls[0]?.[1]).toContain('UPDATE oauth_clients SET clientSecret = ? WHERE clientId = ?');
-    expect(queryTable.mock.calls[0]?.[2]).toEqual([
-      expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
-      'client-123',
+    expect(client).toMatchObject({
+      client_name: 'Updated Client',
+      extraClientMetadata: {
+        userId: 'user-1',
+        contactName: 'New Owner',
+        contactEmail: 'new@example.test',
+        extra: 'retained',
+      },
+      redirect_uris: ['https://new.example.test/callback'],
+    });
+    expect(queryTable.mock.calls[1]?.[1]).toContain('DELETE FROM oauth_client_redirect_uris');
+    expect(queryTable.mock.calls[1]?.[2]).toEqual(['client-id']);
+    expect(queryTable.mock.calls[2]?.[2]).toEqual(['client-id', 'https://new.example.test/callback']);
+    expect(queryTable.mock.calls[3]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, extraClientMetadata = ?');
+    expect(queryTable.mock.calls[3]?.[2]).toEqual([
+      'Updated Client',
+      JSON.stringify({
+        userId: 'user-1',
+        contactName: 'New Owner',
+        contactEmail: 'new@example.test',
+        extra: 'retained',
+      }),
+      'client-id',
     ]);
+  });
+
+  it('updates client metadata without changing redirect URIs when none are provided', async () => {
+    queryTable
+      .mockResolvedValueOnce(activeClientResult())
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(activeClientResult({ clientName: 'Client' }));
+
+    await new OauthClientStore().updateClient(
+      config as never,
+      'client-id',
+      'New Owner',
+      'new@example.test',
+    );
+
+    expect(queryTable).toHaveBeenCalledTimes(3);
+    expect(queryTable.mock.calls[1]?.[1]).toContain('UPDATE oauth_clients SET clientName = ?, extraClientMetadata = ?');
+  });
+
+  it('rejects updates when the active client does not exist', async () => {
+    queryTable.mockResolvedValueOnce({ results: [], fields: [] });
+
+    await expect(new OauthClientStore().updateClient(
+      config as never,
+      'missing',
+      'Owner',
+      'owner@example.test',
+    )).rejects.toThrow('Client with ID missing not found');
+    expect(queryTable).toHaveBeenCalledTimes(1);
   });
 
   it('deactivates a client and replaces its secret', async () => {
@@ -151,30 +230,6 @@ describe('OauthClientStore', () => {
       expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
       'client-123',
     ]);
-  });
-
-  it('updates defined client fields without changing the client ID or secret', async () => {
-    queryTable.mockResolvedValue({});
-
-    await new OauthClientStore().updateClient(config as never, 'client-123', {
-      client_id: 'replacement-id',
-      client_secret: 'replacement-secret',
-      client_name: 'Updated client',
-      application_type: undefined,
-    });
-
-    expect(queryTable.mock.calls[0]?.[1]).toContain('UPDATE oauth_clients SET clientName = ? WHERE clientId = ?');
-    expect(queryTable.mock.calls[0]?.[2]).toEqual(['Updated client', 'client-123']);
-  });
-
-  it('does not query the database when there are no updatable client fields', async () => {
-    await new OauthClientStore().updateClient(config as never, 'client-123', {
-      client_id: 'replacement-id',
-      client_secret: 'replacement-secret',
-      client_name: undefined,
-    });
-
-    expect(queryTable).not.toHaveBeenCalled();
   });
 
   it('returns no registrations when the query has no rows', async () => {

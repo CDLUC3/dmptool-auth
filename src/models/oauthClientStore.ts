@@ -13,22 +13,41 @@ export class OauthClientStore {
 
   /**
    * Generate a new client id
+   *
+   * @returns A new client id as a base64url-encoded string
    */
   private generateClientId(): string {
-    return randomBytes(32).toString('base64url');
+    return randomBytes(32).toString("base64url");
   }
 
   /**
    * Generate a new client secret
+   *
+   * @returns A new client secret as a base64url-encoded string
    */
   private generateClientSecret(): string {
-    return randomBytes(32).toString('base64url');
+    return randomBytes(32).toString("base64url");
   }
 
   /**
    * Adds a new client to the database. This is used by the DMP Tool UI.
+   *
+   * @param config The configuration object containing database and logger information
+   * @param userId The ID of the user creating the client
+   * @param contactName The contact name for the OAuth client
+   * @param contactEmail The contact email for the OAuth client
+   * @param clientName (Optional) The name of the OAuth client
+   * @param redirectUris (Optional) An array of redirect URIs for the OAuth client
+   * @returns A promise that resolves to the newly created OAuth client or undefined if creation failed
    */
-  async addClient(config: Config, newClient: OAuthClient): Promise<void> {
+  async addClient(
+    config: Config,
+    userId: string,
+    contactName: string,
+    contactEmail: string,
+    clientName?: string,
+    redirectUris?: string[],
+  ): Promise<OAuthClient | undefined> {
     const newClientId: string = this.generateClientId();
 
     const insertQuery: string = `INSERT INTO ${clientsTable} (clientId, clientSecret, clientName, applicationType,
@@ -37,99 +56,104 @@ export class OauthClientStore {
     const insertValues: unknown[] = [
       newClientId,
       this.generateClientSecret(),
-      newClient.client_name || newClient.contact_name || "Unknown Client",
-      newClient.application_type || "web",
-      newClient.token_endpoint_auth_method || "client_secret_basic",
-      newClient.grant_types || ["client_credentials"],
-      newClient.response_types || [],
-      newClient.pkce ? 1 : 0,
-      JSON.stringify(newClient.extraClientMetadata || {}),
+      clientName || "Unknown Client",
+      "web",
+      "client_secret_basic",
+      ["client_credentials"],
+      [],
+      0,
+      JSON.stringify({ userId, contactName, contactEmail }),
     ];
 
-    await queryTable(
-      { ...config.database, logger: config.logger },
-      insertQuery,
-      insertValues,
-    );
+    await queryTable({ ...config.database, logger: config.logger }, insertQuery, insertValues);
 
     // Insert redirect URIs into the redirect URIs table
-    if (newClient.redirect_uris && newClient.redirect_uris.length > 0) {
+    if (redirectUris && redirectUris.length > 0) {
       const redirectUriInsertQuery: string = `INSERT INTO ${redirectUrisTable} (clientId, redirectUri) VALUES (?, ?)`;
-      for (const redirectUri of newClient.redirect_uris) {
-        await queryTable(
-          { ...config.database, logger: config.logger },
-          redirectUriInsertQuery,
-          [newClientId, redirectUri],
-        );
+      for (const redirectUri of redirectUris) {
+        await queryTable({ ...config.database, logger: config.logger }, redirectUriInsertQuery, [
+          newClientId,
+          redirectUri,
+        ]);
       }
     }
-  }
 
-  /**
-   * Refresh the client secret for an existing client. This is used by the DMP Tool UI.
-   */
-  async refreshClientSecret(config: Config, clientId: string): Promise<void> {
-    const updateQuery: string = `UPDATE ${clientsTable} SET clientSecret = ? WHERE clientId = ?`;
-    await queryTable(
-      { ...config.database, logger: config.logger },
-      updateQuery,
-      [this.generateClientSecret(), clientId],
-    );
+    return await this.findActive(config, newClientId);
   }
 
   /**
    * Deactivates a client and refreshes its secret. This is used by the DMP Tool UI.
+   *
+   * @param config The configuration object containing database and logger information
+   * @param clientId The client ID of the OAuth client to deactivate
+   * @returns A promise that resolves when the deactivation is complete
    */
   async deactivateClient(config: Config, clientId: string): Promise<void> {
     const newClientSecret: string = this.generateClientSecret();
     const updateQuery: string = `UPDATE ${clientsTable} SET active = FALSE, clientSecret = ? WHERE clientId = ?`;
-    await queryTable(
-      { ...config.database, logger: config.logger },
-      updateQuery,
-      [newClientSecret, clientId],
-    );
+    await queryTable({ ...config.database, logger: config.logger }, updateQuery, [newClientSecret, clientId]);
   }
 
   /**
    * Update the client information. This is used by the DMP Tool UI.
+   *
+   * @param config The configuration object containing database and logger information
+   * @param clientId The client ID of the OAuth client to update
+   * @param contactName The new contact name for the OAuth client
+   * @param contactEmail The new contact email for the OAuth client
+   * @param clientName (Optional) The new client name for the OAuth client
+   * @param redirectUris (Optional) An array of new redirect URIs for the OAuth client
+   * @returns A promise that resolves when the update is complete
    */
-  async updateClient(config: Config, clientId: string, updatedClient: Partial<OAuthClient>): Promise<void> {
-    const updateFields: string[] = [];
-    const updateValues: unknown[] = [];
-    const databaseColumns = new Map<string, string>([
-      ['client_name', 'clientName'],
-      ['application_type', 'applicationType'],
-      ['token_endpoint_auth_method', 'tokenEndpointAuthMethod'],
-      ['grant_types', 'grantTypes'],
-      ['response_types', 'responseTypes'],
-      ['pkce', 'pkce'],
-      ['extraClientMetadata', 'extraClientMetadata'],
-    ]);
+  async updateClient(
+    config: Config,
+    clientId: string,
+    contactName: string,
+    contactEmail: string,
+    clientName?: string,
+    redirectUris?: string[],
+  ): Promise<OAuthClient | undefined> {
+    // First fetch the existing client to ensure it exists
+    const existingClient: OAuthClient | undefined = await this.findActive(config, clientId);
+    if (!existingClient) {
+      throw new Error(`Client with ID ${clientId} not found`);
+    }
 
-    for (const [key, value] of Object.entries(updatedClient)) {
-      const databaseColumn = databaseColumns.get(key);
-      if (databaseColumn && value !== undefined) {
-        updateFields.push(`${databaseColumn} = ?`);
-        updateValues.push(value);
+    // Update the redirect URIs if provided
+    if (redirectUris) {
+      // Delete existing redirect URIs for the client
+      const deleteQuery: string = `DELETE FROM ${redirectUrisTable} WHERE clientId = ?`;
+      await queryTable({ ...config.database, logger: config.logger }, deleteQuery, [clientId]);
+
+      // Insert new redirect URIs
+      const insertQuery: string = `INSERT INTO ${redirectUrisTable} (clientId, redirectUri) VALUES (?, ?)`;
+      for (const redirectUri of redirectUris) {
+        await queryTable({ ...config.database, logger: config.logger }, insertQuery, [clientId, redirectUri]);
       }
     }
 
-    if (updateFields.length === 0) {
-      return; // Nothing to update
-    }
-
-    const query: string = `UPDATE ${clientsTable} SET ${updateFields.join(', ')} WHERE clientId = ?`;
-    updateValues.push(clientId);
-
+    // Update the client information
+    const updateQuery: string = `UPDATE ${clientsTable} SET clientName = ?, extraClientMetadata = ? WHERE clientId = ?`;
+    const extraClientMetadata: Record<string, unknown> = {
+      ...existingClient.extraClientMetadata,
+      contactName,
+      contactEmail,
+    };
     await queryTable(
       { ...config.database, logger: config.logger },
-      query,
-      updateValues,
+      updateQuery,
+      [clientName || existingClient.client_name, JSON.stringify(extraClientMetadata), clientId]
     );
+
+    return await this.findActive(config, clientId);
   }
 
   /**
    * Finds one active client when oidc-provider receives an authorization or token request.
+   *
+   * @param config The configuration object containing database and logger information
+   * @param clientId The client ID of the OAuth client to find
+   * @returns A promise that resolves to the found OAuth client or undefined if not found
    */
   async findActive(config: Config, clientId: string): Promise<OAuthClient | undefined> {
     const response: dbQueryResponse = await queryTable(
@@ -151,6 +175,12 @@ export class OauthClientStore {
     return this.toClient(response.results[0] as OAuthClientRow);
   }
 
+  /**
+   * Lists all active clients. This is used by the DMP Tool UI.
+   *
+   * @param config The configuration object containing database and logger information
+   * @returns A promise that resolves to an array of active OAuth clients
+   */
   async listActive(config: Config): Promise<OAuthClient[]> {
     const response: dbQueryResponse = await queryTable(
       { ...config.database, logger: config.logger },
@@ -173,21 +203,25 @@ export class OauthClientStore {
     return [];
   }
 
+  /**
+   * Converts a database row to an OAuthClient object.
+   *
+   * @param client The database row representing the OAuth client
+   * @returns The OAuthClient object
+   * @private
+   */
   private toClient(client: OAuthClientRow): OAuthClient {
-    const { contactName, contactEmail } = client.extraClientMetadata || {};
     return {
       client_id: client.clientId,
       client_secret: client.clientSecret,
       client_name: client.clientName,
-      contact_name: contactName || null,
-      contact_email: contactEmail || null,
       application_type: client.applicationType,
       token_endpoint_auth_method: client.tokenEndpointAuthMethod,
       grant_types: client.grantTypes,
       response_types: client.responseTypes,
       pkce: !!client.pkce,
       extraClientMetadata: client.extraClientMetadata,
-      redirect_uris: client.redirectUris ? (client.redirectUris as string).split(',') : [],
+      redirect_uris: client.redirectUris ? (client.redirectUris as string).split(",") : [],
     };
   }
 }

@@ -1,5 +1,9 @@
 # dmptool-auth CHANGELOG
 
+## v1.0.3
+- Refactored `app.ts` to move routes into separate files for better organization and maintainability. 
+- Added functionality to the `oAuthClientStore` to support creating, updating, and deleting OAuth clients.
+
 ## v1.0.2
 - Added `POST /email-confirmation/token` and `POST /email-confirmation/confirm` so users can confirm alias email addresses they added to their account. Confirming an email claims open template and project invitations sent to it and removes unconfirmed copies on other accounts. The confirmation email tells the user to sign in with the email they normally use, not the one being confirmed [#106]
 - Added an optional `returnTo` param to `/sso/passthru`. It is carried through the SSO provider to `/sso/callback`, which sends a signed-in user back to that path instead of `/` (only paths on the UI's own site are accepted) [#106]
