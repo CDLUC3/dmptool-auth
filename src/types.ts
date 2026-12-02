@@ -203,6 +203,41 @@ export interface UpdateOAuthClientInput {
   redirectUris?: string[]; // The redirect URIs for the client (optional)
 }
 
+// A grant object used in the application. This represents an OAuth grant that has been
+// issued to a client for a user.
+export interface OAuthGrantRow {
+  grantId: string;
+  model: string;
+  payload: {
+    accountId: string;
+    clientId: string;
+    openid: {
+      scope: string;
+      claims: string[];
+    }
+    resources: Record<string, string>;
+    iat: number;
+    exp: number;
+  };
+  expiresAt: string;
+  created: string;
+  modified: string;
+}
+
+// A grant object used in the application. This represents an OAuth grant that has been
+// issued to a client for a user.
+export interface OAuthGrant{
+  userId: string;
+  clientId: string;
+  clientName: string;
+  scope: string;
+  claims: string[];
+  resources: Record<string, string>;
+  expiresAt: string;
+  created: string;
+  modified: string;
+}
+
 // The data stored in the cache for a refresh token. This includes the user ID, the JWT ID (jti) of the access token,
 // and the token version.
 export interface RefreshTokenData {

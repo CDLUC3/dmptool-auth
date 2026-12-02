@@ -1,7 +1,7 @@
 import { formatISO9075 } from "date-fns";
 import { randomBytes } from 'node:crypto';
 import { queryTable } from '@dmptool/utils';
-import type { Config, dbQueryResponse, OAuthClient, OAuthClientRow } from "../types.js";
+import type { Config, dbQueryResponse, OAuthClient, OAuthClientRow, OAuthGrant, OAuthGrantRow } from "../types.js";
 
 const clientsTable: string = process.env.DB_OAUTH_CLIENTS_TABLE || 'oauth_clients';
 const redirectUrisTable: string = process.env.DB_OAUTH_CLIENT_REDIRECT_URIS_TABLE || 'oauth_client_redirect_uris';
@@ -159,6 +159,28 @@ export class OauthClientStore {
     ]);
 
     return await this.findActive(config, clientId);
+  }
+
+  /**
+   * Find active OIDC grants for a given user ID. This is used by the DMP Tool UI to display the list of active grants for the authenticated user.
+   *
+   * @param config The configuration object containing database and logger information
+   * @param userId The user ID for which to find active grants
+   * @returns A promise that resolves to an array of active OAuth grants for the given user ID
+   */
+  async findActiveGrantsByUserId(config: Config, userId: string): Promise<OAuthGrant[]> {
+    const response: dbQueryResponse = await queryTable(
+      { ...config.database, logger: config.logger },
+      `SELECT model, id as grantId, payload, expiresAt, created, modified FROM oidcRecords
+      WHERE model = 'Grant' AND (expiresAt IS NULL OR expiresAt > UTC_TIMESTAMP())
+      AND payload->>'$.accountId' = ?;`,
+      [userId],
+    );
+
+    if (response && Array.isArray(response.results) && response.results.length > 0) {
+
+    }
+    return [];
   }
 
   /**

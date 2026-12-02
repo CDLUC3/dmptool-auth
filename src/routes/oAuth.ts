@@ -1,5 +1,12 @@
 import type { Express, NextFunction, Request, Response } from "express";
-import type { AddOAuthClientInput, Config, OAuthClient, TokenClaims, UpdateOAuthClientInput } from "../types.js";
+import type {
+  AddOAuthClientInput,
+  Config,
+  OAuthClient,
+  OAuthGrant,
+  TokenClaims,
+  UpdateOAuthClientInput,
+} from "../types.js";
 import type { Grant, Interaction, Provider, UnknownObject } from "oidc-provider";
 import { handleUserAuthErrors, stringArray } from "../utils.js";
 import type { UserStore } from "../models/userStore.js";
@@ -366,6 +373,104 @@ export const oAuthRoutes = (
       } catch (error) {
         config.logger.error({ error }, "OIDC client - error deactivating client");
         response.status(500).json({ error: "Unable to deactivate client at this time." });
+      }
+    },
+  );
+
+  /**
+   * Endpoint to fetch all active OIDC grants for the given user.
+   *
+   * @route GET /oauth-grants/:userId
+   * @param request The Express request object
+   * @param response The Express response object
+   * @param next The next middleware function in the stack
+   * @returns A JSON response containing the list of active grants or an error message
+   */
+  app.get(
+    "/oauth-grants/:userId",
+    nocache,
+    async (request: Request, response: Response, next: NextFunction): Promise<void> => {
+      try {
+        const { userId } = request.params;
+        if (!userId) {
+          response.status(400).json({ error: "User ID is required" });
+          return;
+        }
+
+        // Make sure the caller has an authenticated session
+        const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
+        if (!details) {
+          config.logger.debug({ userId }, "OIDC grants - unauthorized");
+          response.status(401).json({ error: "Unauthorized" });
+          return;
+        }
+
+        // Lookup the grants in the database using the provided userId
+        const clientStore: OauthClientStore = new OauthClientStore();
+        const grants: OAuthGrant[] = await clientStore.findActiveGrantsByUserId(
+          config,
+          Array.isArray(userId) ? userId[0] : userId,
+        );
+
+        // If no grants are found, return an empty array
+        if (!grants || grants.length === 0) {
+          config.logger.debug({ userId }, "OIDC grants - no active grants found");
+          response.status(200).json({ success: true, grants: [] });
+          return;
+        }
+
+        config.logger.debug({ userId, grantCount: grants.length }, "OIDC grants - retrieved");
+        response.status(200).json({ success: true, grants });
+      } catch (error) {
+        config.logger.error({ error }, "OIDC grants - error retrieving grants");
+        next(error);
+      }
+    },
+  );
+
+  /**
+   * Endpoint to revoke an OIDC grant by its grant ID.
+   *
+   * @route DELETE /oauth-grants/:grantId
+   * @param request The Express request object
+   * @param response The Express response object
+   * @param next The next middleware function in the stack
+   * @returns A JSON response indicating the success or failure of the operation
+   */
+  app.delete(
+    "/oauth-grants/:grantId",
+    async (request: Request, response: Response): Promise<void> => {
+      try {
+        const { grantId } = request.params;
+        if (!grantId) {
+          response.status(400).json({ error: "Grant ID is required" });
+          return;
+        }
+
+        // Make sure the caller has an authenticated session
+        const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
+        if (!details) {
+          config.logger.debug({ grantId }, "OIDC grant - unauthorized");
+          response.status(401).json({ error: "Unauthorized" });
+          return;
+        }
+
+        // Fetch the grant and verify that it belongs to the authenticated user
+        const grant: Grant | undefined = await provider.Grant.find(Array.isArray(grantId) ? grantId[0] : grantId);
+        if (!grant || grant.accountId?.toString() !== details.id) {
+          config.logger.debug({ grantId }, "OIDC grant - not found");
+          response.status(404).json({ error: "Grant not found" });
+          return;
+        }
+
+        // Revoke the grant
+        await grant.destroy();
+
+        config.logger.debug({ grantId }, "OIDC grant - destroyed");
+        response.status(204).json({ success: true });
+      } catch (error) {
+        config.logger.error({ error }, "OIDC grant - error revoking grant");
+        response.status(500).json({ error: "Unable to revoke grant at this time." });
       }
     },
   );
