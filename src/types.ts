@@ -161,12 +161,14 @@ export interface OAuthClientRow {
   grantTypes: unknown;
   responseTypes: unknown;
   pkce: number;
-  extraClientMetadata: unknown;
+  extraClientMetadata: OAuthClientMetadata;
   redirectUris: string;
+  userId: string;
 }
 
 // An OAuth client object used in the application. The fields are in snake_case to match the oidc-provider expectations.
 export interface OAuthClient {
+  userId: string;
   client_id: string;
   client_secret: string | null;
   client_name: string | null;
@@ -175,8 +177,30 @@ export interface OAuthClient {
   grant_types: unknown;
   response_types: unknown;
   pkce: boolean;
-  extraClientMetadata: unknown;
+  extraClientMetadata: OAuthClientMetadata;
   redirect_uris: string[];
+}
+
+export interface OAuthClientMetadata {
+  contactName?: string;  // The contact name for the client (optional)
+  contactEmail?: string; // The contact email for the client (optional)
+}
+
+// The input for adding a new OAuth client. This is used when registering a new client with the auth service.
+export interface AddOAuthClientInput {
+  contactName: string;  // The contact name for the client
+  contactEmail: string; // The contact email for the client
+  clientName?: string;  // The name of the client (optional)
+  redirectUris?: string[]; // The redirect URIs for the client (optional)
+}
+
+// The input for updating an OAuth client.
+export interface UpdateOAuthClientInput {
+  contactName: string; // The contact name for the client
+  contactEmail: string; // The contact email for the client
+  clientSecret: string; // The client secret for the client (required for authentication)
+  clientName?: string; // The name of the client (optional)
+  redirectUris?: string[]; // The redirect URIs for the client (optional)
 }
 
 // The data stored in the cache for a refresh token. This includes the user ID, the JWT ID (jti) of the access token,

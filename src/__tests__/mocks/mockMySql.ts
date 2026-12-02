@@ -183,11 +183,63 @@ export class MockMySqlStore {
       return result(records.length);
     }
 
+    if (sql.startsWith('INSERT INTO oauth_clients')) {
+      const [clientId, clientSecret, clientName, applicationType, authMethod, grantTypes, responseTypes, pkce, metadata,
+        , , , userId] = values;
+      this.oauthClients.set(String(clientId), {
+        active: true,
+        client: {
+          userId: String(userId),
+          client_id: String(clientId),
+          client_secret: nullableString(clientSecret),
+          client_name: nullableString(clientName),
+          application_type: String(applicationType),
+          token_endpoint_auth_method: String(authMethod),
+          grant_types: grantTypes,
+          response_types: responseTypes,
+          pkce: Boolean(pkce),
+          extraClientMetadata: JSON.parse(String(metadata)) as OAuthClient['extraClientMetadata'],
+          redirect_uris: [],
+        },
+      });
+      return result(1);
+    }
+    if (sql.startsWith('INSERT INTO oauth_client_redirect_uris')) {
+      const [clientId, redirectUri] = values;
+      const record = this.oauthClients.get(String(clientId));
+      if (record) record.client.redirect_uris.push(String(redirectUri));
+      return result(record ? 1 : 0);
+    }
+    if (sql.startsWith('DELETE FROM oauth_client_redirect_uris')) {
+      const record = this.oauthClients.get(String(values[0]));
+      if (!record) return result(0);
+      record.client.redirect_uris = [];
+      return result(1);
+    }
+    if (sql.startsWith('UPDATE oauth_clients SET active = FALSE')) {
+      const record = this.oauthClients.get(String(values[2]));
+      if (!record) return result(0);
+      record.active = false;
+      record.client.client_secret = nullableString(values[0]);
+      return result(1);
+    }
+    if (sql.startsWith('UPDATE oauth_clients SET clientName = ?')) {
+      const record = this.oauthClients.get(String(values[4]));
+      if (!record) return result(0);
+      record.client.client_name = nullableString(values[0]);
+      record.client.client_secret = nullableString(values[1]);
+      record.client.extraClientMetadata = JSON.parse(String(values[2])) as OAuthClient['extraClientMetadata'];
+      return result(1);
+    }
+
     if (sql.startsWith('SELECT c.clientId')) {
       const clientId = sql.includes('c.clientId = ?') ? String(values[0]) : undefined;
+      const userId = sql.includes('c.userId = ?') ? String(values[0]) : undefined;
       const clients = [...this.oauthClients.values()]
-        .filter((record) => record.active && (!clientId || record.client.client_id === clientId))
+        .filter((record) => record.active && (!clientId || record.client.client_id === clientId)
+          && (!userId || record.client.userId === userId))
         .map(({ client }) => ({
+          userId: client.userId,
           clientId: client.client_id,
           clientSecret: client.client_secret,
           clientName: client.client_name,
@@ -224,7 +276,10 @@ export class MockMySqlStore {
   }
 
   addOauthClient(client: OAuthClient): void {
-    this.oauthClients.set(client.client_id, { active: true, client });
+    this.oauthClients.set(client.client_id, {
+      active: true,
+      client: { ...client, extraClientMetadata: client.extraClientMetadata ?? {} },
+    });
   }
 
   setOauthClientActive(clientId: string, active: boolean): void {
