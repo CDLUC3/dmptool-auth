@@ -11,6 +11,17 @@ export const stringArray = (value: unknown): string[] =>
   Array.isArray(value) && value.every((item): item is string => typeof item === "string") ? value : [];
 
 /**
+ * Checks if the given email address is valid using a basic regex pattern.
+ *
+ * @param email The email address to validate.
+ * @returns True if the email address is valid, false otherwise.
+ */
+export const isValidEmail = (email: string): boolean => {
+  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return emailPattern.test(email);
+};
+
+/**
  * Normalizes an email address by trimming whitespace and converting to lowercase.
  *
  * @param email The email address to normalize.

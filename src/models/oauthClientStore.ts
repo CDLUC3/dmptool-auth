@@ -31,6 +31,17 @@ export class OauthClientStore {
   }
 
   /**
+   * Validates the format of a client secret.
+   *
+   * @param clientSecret The client secret to validate
+   * @returns True if the client secret is valid, false otherwise
+   */
+  isValidClientSecret(clientSecret: string): boolean {
+    // Check if the clientSecret is at least 32 characters long, a non-empty string, and matches the expected format (crypto.randomUUID())
+    return typeof clientSecret === 'string' && clientSecret.length >= 32 && /^[A-Za-z0-9_-]+$/.test(clientSecret);
+  }
+
+  /**
    * Adds a new client to the database. This is used by the DMP Tool UI.
    *
    * @param config The configuration object containing database and logger information

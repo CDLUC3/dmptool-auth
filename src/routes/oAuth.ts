@@ -8,7 +8,7 @@ import type {
   UpdateOAuthClientInput,
 } from "../types.js";
 import type { Grant, Interaction, Provider, UnknownObject } from "oidc-provider";
-import { handleUserAuthErrors, stringArray } from "../utils.js";
+import { handleUserAuthErrors, isValidEmail, normalizeEmail, stringArray } from "../utils.js";
 import type { UserStore } from "../models/userStore.js";
 import { OauthClientStore } from "../models/oauthClientStore.js";
 import { signedInUser } from "./auth.js";
@@ -222,7 +222,7 @@ export const oAuthRoutes = (
 
         // Make sure the request body contains the required contact information
         const { contactName, contactEmail, clientName, redirectUris } = request.body as AddOAuthClientInput;
-        if (!contactName || !contactEmail) {
+        if (!contactName || !isValidEmail(contactEmail) || (redirectUris && !Array.isArray(redirectUris))) {
           config.logger.debug("OIDC client - missing contact information");
           response.status(400).json({ error: "Contact name and email are required" });
           return;
@@ -234,7 +234,7 @@ export const oAuthRoutes = (
           config,
           details.id,
           contactName,
-          contactEmail,
+          normalizeEmail(contactEmail),
           clientName || contactName,
           redirectUris
         );
@@ -281,16 +281,18 @@ export const oAuthRoutes = (
           return;
         }
 
+        const clientStore: OauthClientStore = new OauthClientStore();
+
         // Make sure the request body contains the required contact information
         const { contactName, contactEmail, clientName, clientSecret, redirectUris } = request.body as UpdateOAuthClientInput;
-        if (!contactName || !contactEmail) {
-          config.logger.debug("OIDC client - missing contact information");
-          response.status(400).json({ error: "Contact name and email are required" });
+        if (!contactName || !isValidEmail(contactEmail) || (redirectUris && !Array.isArray(redirectUris))
+          || !clientStore.isValidClientSecret(clientSecret)) {
+          config.logger.debug("OIDC client - invalid contact information or client secret");
+          response.status(400).json({ error: "Contact information or client secret is invalid" });
           return;
         }
 
         // Lookup the client in the database using the provided clientId
-        const clientStore: OauthClientStore = new OauthClientStore();
         const client: OAuthClient | undefined = await clientStore.findActive(
           config,
           Array.isArray(clientId) ? clientId[0] : clientId,
@@ -318,7 +320,7 @@ export const oAuthRoutes = (
         config.logger.debug({ clientId }, "OIDC client - updated");
         response.status(200).json({ success: true, client: updatedClient });
       } catch (error) {
-        config.logger.error({ error }, "OIDC client - error rotating secret");
+        config.logger.error({ error }, "OIDC client - error updating client");
         response.status(500).json({ error: "Unable to update client at this time." });
       }
     },
