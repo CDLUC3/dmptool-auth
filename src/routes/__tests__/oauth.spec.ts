@@ -308,12 +308,31 @@ describe('OAuth routes', () => {
 
     await request(harness.app).put('/oauth-clients/client-1').send({})
       .expect(401, { error: 'Unauthorized' });
-    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid').send({})
-      .expect(400, { error: 'Contact name and email are required' });
+
+    // No contact information or client secret provided
+    await request(harness.app)
+      .put("/oauth-clients/client-1")
+      .set("Cookie", "access=valid")
+      .send({})
+      .expect(400, { error: "Contact information or client secret is invalid" });
+
+    // Invalid contact email provided
+    await request(harness.app)
+      .put("/oauth-clients/client-1")
+      .set("Cookie", "access=valid")
+      .send({ contactName: 'Owner', contactEmail: 'invalid-email', clientSecret: 'client-secret' })
+      .expect(400, { error: "Contact information or client secret is invalid" });
+
+    // Invalid client secret provided
+    await request(harness.app)
+      .put("/oauth-clients/client-1")
+      .set("Cookie", "access=valid")
+      .send({ contactName: 'Owner', contactEmail: 'owner@example.test', clientSecret: 'invalid-secret' })
+      .expect(400, { error: "Contact information or client secret is invalid" });
 
     findActive.mockResolvedValueOnce(undefined);
     await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
-      .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
+      .send({ contactName: 'Owner', contactEmail: 'owner@example.test', clientSecret: 'client-secretzzz-1234567890-0987654321' })
       .expect(404, { error: 'Client not found' });
 
     findActive.mockResolvedValueOnce({
@@ -321,18 +340,25 @@ describe('OAuth routes', () => {
       userId: 'other-user',
     });
     await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
-      .send({ contactName: 'Owner', contactEmail: 'owner@example.test' })
+      .send({ contactName: 'Owner', contactEmail: 'owner@example.test', clientSecret: 'client-secretzzz-1234567890-0987654321' })
       .expect(404, { error: 'Client not found' });
 
     findActive.mockResolvedValueOnce(ownedClient);
     updateClient.mockResolvedValueOnce(ownedClient);
-    await request(harness.app).put('/oauth-clients/client-1').set('Cookie', 'access=valid')
-      .send({ contactName: 'New Owner', contactEmail: 'new@example.test', clientName: 'New Client', clientSecret: 'client-secret' })
+    await request(harness.app)
+      .put("/oauth-clients/client-1")
+      .set("Cookie", "access=valid")
+      .send({
+        contactName: "New Owner",
+        contactEmail: "new@example.test",
+        clientName: "New Client",
+        clientSecret: "client-secretzzz-1234567890-0987654321",
+      })
       .expect(200, { success: true, client: ownedClient });
     expect(updateClient).toHaveBeenCalledWith(
       expect.objectContaining({ tokens: expect.anything() }),
       'client-1',
-      'client-secret',
+      'client-secretzzz-1234567890-0987654321',
       'New Owner',
       'new@example.test',
       'New Client',
@@ -344,7 +370,7 @@ describe('OAuth routes', () => {
     await request(harness.app)
       .put("/oauth-clients/client-1")
       .set("Cookie", "access=valid")
-      .send({ contactName: "Owner", contactEmail: "owner@example.test" })
+      .send({ contactName: "Owner", contactEmail: "owner@example.test", clientSecret: "client-secretzzz-1234567890-0987654321" })
       .expect(500, { error: "Unable to update client at this time." });
   });
 
