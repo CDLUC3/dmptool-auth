@@ -188,10 +188,39 @@ export class OauthClientStore {
       [userId],
     );
 
-    if (response && Array.isArray(response.results) && response.results.length > 0) {
-
+    if (!response || !Array.isArray(response.results) || response.results.length === 0) {
+      return [];
     }
-    return [];
+
+    const clients: OAuthClient[] = await this.listActive(config);
+    const grants: OAuthGrantRow[] = response.results
+      .map((row: unknown): OAuthGrantRow => row as OAuthGrantRow)
+      .filter((oauthRow: OAuthGrantRow): boolean => {
+        return !!oauthRow.payload &&
+          !!oauthRow.payload.clientId &&
+          !!oauthRow.payload.accountId &&
+          oauthRow.payload.accountId === userId &&
+          clients.some((client) => client.client_id === oauthRow.payload.clientId);
+      });
+
+    // Map the filtered grants to OAuthGrant objects, including client information
+    return grants.map((grant: OAuthGrantRow): OAuthGrant | undefined => {
+      const client: OAuthClient | undefined = clients.find((c: OAuthClient): boolean => c.client_id === grant.payload.clientId);
+      if (!client) return undefined; // This should not happen due to the filter above, but added for type safety
+
+      return {
+        id: grant.grantId,
+        userId,
+        clientId: grant.payload.clientId,
+        clientName: client.client_name || undefined,
+        scope: grant.payload.openid?.scope || '',
+        claims: grant.payload.openid?.claims || [],
+        resources: grant.payload.resources || {},
+        expiresAt: grant.expiresAt,
+        created: grant.created,
+        modified: grant.modified,
+      } as OAuthGrant;
+    }).filter((grant): grant is OAuthGrant => !!grant);
   }
 
   /**

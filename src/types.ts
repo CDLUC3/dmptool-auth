@@ -227,6 +227,7 @@ export interface OAuthGrantRow {
 // A grant object used in the application. This represents an OAuth grant that has been
 // issued to a client for a user.
 export interface OAuthGrant{
+  id: string;
   userId: string;
   clientId: string;
   clientName: string;

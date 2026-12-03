@@ -51,11 +51,15 @@ const createRouteHarness = (promptName = 'login') => {
     save = createdGrant.save;
   }
   const findGrant = jest.fn<(grantId: string) => Promise<typeof createdGrant | undefined>>();
+  const revokeByGrantId = jest.fn<(grantId: string) => Promise<void>>();
   const provider = {
     interactionDetails,
     interactionFinished,
     callback,
-    Grant: Object.assign(GrantMock, { find: findGrant }),
+    Grant: Object.assign(GrantMock, {
+      find: findGrant,
+      adapter: { revokeByGrantId },
+    }),
   } as unknown as Provider;
   const authenticate = jest.fn();
   const users = { authenticate };
@@ -89,6 +93,7 @@ const createRouteHarness = (promptName = 'login') => {
     callback,
     createdGrant,
     findGrant,
+    revokeByGrantId,
     authenticate,
     verifyAccessToken,
     logger,
@@ -107,6 +112,32 @@ const ownedClient = {
   pkce: false,
   extraClientMetadata: { contactName: 'Owner', contactEmail: 'owner@example.test' },
   redirect_uris: ['https://client.example.test/callback'],
+};
+
+type RouteHandler = (request: Request, response: Response, next: NextFunction) => Promise<void> | void;
+type RouteStackLayer = { method?: string; handle: RouteHandler };
+type ExpressRouteLayer = { route?: { path: string; methods: Record<string, boolean>; stack: RouteStackLayer[] } };
+
+const registeredHandler = (app: express.Express, method: string, path: string): RouteHandler => {
+  const router = (app as unknown as { router: { stack: ExpressRouteLayer[] } }).router;
+  const route = router.stack.find((layer) => layer.route?.path === path && layer.route.methods[method])?.route;
+  const handler = [...(route?.stack ?? [])].reverse().find((layer) => layer.method === method)?.handle;
+  if (!handler) throw new Error(`No ${method.toUpperCase()} handler registered for ${path}`);
+  return handler;
+};
+
+const directResponse = (): {
+  response: Response;
+  status: jest.Mock;
+  json: jest.Mock;
+} => {
+  const status = jest.fn().mockReturnThis();
+  const json = jest.fn().mockReturnThis();
+  return {
+    response: { status, json } as unknown as Response,
+    status,
+    json,
+  };
 };
 
 describe('OAuth routes', () => {
@@ -225,6 +256,83 @@ describe('OAuth routes', () => {
 
     await request(harness.app).get('/callback').expect(204);
     expect(harness.callback).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns active OAuth grants only to authenticated callers', async () => {
+    const harness = createRouteHarness();
+    const findGrants = jest.spyOn(OauthClientStore.prototype, 'findActiveGrantsByUserId');
+
+    await request(harness.app).get('/oauth-grants/user-1').expect(401, { error: 'Unauthorized' });
+    expect(findGrants).not.toHaveBeenCalled();
+
+    findGrants.mockResolvedValueOnce([]);
+    await request(harness.app).get('/oauth-grants/user-1').set('Cookie', 'access=valid')
+      .expect(200, { success: true, grants: [] });
+
+    const grants = [{ id: 'grant-1', userId: 'user-1', clientId: 'client-1' }];
+    findGrants.mockResolvedValueOnce(grants as never);
+    await request(harness.app).get('/oauth-grants/user-1').set('Cookie', 'access=valid')
+      .expect(200, { success: true, grants });
+    expect(findGrants).toHaveBeenLastCalledWith(expect.anything(), 'user-1');
+
+    findGrants.mockRejectedValueOnce(new Error('grant lookup failed'));
+    await request(harness.app).get('/oauth-grants/user-1').set('Cookie', 'access=valid')
+      .expect(500, { message: 'grant lookup failed' });
+    expect(harness.logger.error).toHaveBeenCalledWith(
+      { error: expect.any(Error) },
+      'OIDC grants - error retrieving grants',
+    );
+  });
+
+  it('authorizes OAuth grant revocation and handles missing grants and failures', async () => {
+    const harness = createRouteHarness();
+    const grant = { accountId: 'user-1' };
+
+    await request(harness.app).delete('/oauth-grants/grant-1').expect(401, { error: 'Unauthorized' });
+
+    harness.findGrant.mockResolvedValueOnce(undefined);
+    await request(harness.app).delete('/oauth-grants/missing').set('Cookie', 'access=valid')
+      .expect(404, { error: 'Grant not found' });
+
+    harness.findGrant.mockResolvedValueOnce({ accountId: 'other-user' } as never);
+    await request(harness.app).delete('/oauth-grants/grant-1').set('Cookie', 'access=valid')
+      .expect(404, { error: 'Grant not found' });
+    expect(harness.revokeByGrantId).not.toHaveBeenCalled();
+
+    harness.findGrant.mockResolvedValueOnce(grant as never);
+    await request(harness.app).delete('/oauth-grants/grant-1').set('Cookie', 'access=valid').expect(204);
+    expect(harness.revokeByGrantId).toHaveBeenCalledWith('grant-1');
+
+    harness.findGrant.mockRejectedValueOnce(new Error('grant lookup failed'));
+    await request(harness.app).delete('/oauth-grants/grant-2').set('Cookie', 'access=valid')
+      .expect(500, { error: 'Unable to revoke grant at this time.' });
+
+    harness.findGrant.mockResolvedValueOnce(grant as never);
+    harness.revokeByGrantId.mockRejectedValueOnce(new Error('revoke failed'));
+    await request(harness.app).delete('/oauth-grants/grant-3').set('Cookie', 'access=valid')
+      .expect(500, { error: 'Unable to revoke grant at this time.' });
+  });
+
+  it('returns bad requests when defensive path parameter checks receive missing values', async () => {
+    const harness = createRouteHarness();
+    const cases = [
+      { method: 'get', path: '/oauth-clients/:userId', body: { error: 'User ID is required' } },
+      { method: 'put', path: '/oauth-clients/:clientId', body: { error: 'Client ID is required' } },
+      { method: 'delete', path: '/oauth-clients/:clientId', body: { error: 'Client ID is required' } },
+      { method: 'get', path: '/oauth-grants/:userId', body: { error: 'User ID is required' } },
+      { method: 'delete', path: '/oauth-grants/:grantId', body: { error: 'Grant ID is required' } },
+    ];
+
+    for (const testCase of cases) {
+      const { response, status, json } = directResponse();
+      await registeredHandler(harness.app, testCase.method, testCase.path)(
+        { params: {} } as Request,
+        response,
+        jest.fn<NextFunction>(),
+      );
+      expect(status).toHaveBeenCalledWith(400);
+      expect(json).toHaveBeenCalledWith(testCase.body);
+    }
   });
 
   it('authorizes client lookup and restricts results to the owning user', async () => {

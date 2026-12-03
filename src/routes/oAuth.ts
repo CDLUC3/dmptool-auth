@@ -458,7 +458,8 @@ export const oAuthRoutes = (
         }
 
         // Fetch the grant and verify that it belongs to the authenticated user
-        const grant: Grant | undefined = await provider.Grant.find(Array.isArray(grantId) ? grantId[0] : grantId);
+        const grantIdToRevoke: string = Array.isArray(grantId) ? grantId[0] : grantId;
+        const grant: Grant | undefined = await provider.Grant.find(grantIdToRevoke);
         if (!grant || grant.accountId?.toString() !== details.id) {
           config.logger.debug({ grantId }, "OIDC grant - not found");
           response.status(404).json({ error: "Grant not found" });
@@ -466,7 +467,7 @@ export const oAuthRoutes = (
         }
 
         // Revoke the grant
-        await grant.destroy();
+        await provider.Grant.adapter.revokeByGrantId(grantIdToRevoke);
 
         config.logger.debug({ grantId }, "OIDC grant - destroyed");
         response.status(204).json({ success: true });
