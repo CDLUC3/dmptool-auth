@@ -399,9 +399,12 @@ export const oAuthRoutes = (
           return;
         }
 
-        // Make sure the caller has an authenticated session
+        // Make sure the caller has an authenticated session and is either a super admin
+        // or the user whose grants are being requested
         const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
-        if (!details) {
+        const isSuperAdmin: boolean = details?.role === "SUPERADMIN";
+
+        if (!details || (!isSuperAdmin && details.id !== (Array.isArray(userId) ? userId[0] : userId))) {
           config.logger.debug({ userId }, "OIDC grants - unauthorized");
           response.status(401).json({ error: "Unauthorized" });
           return;
@@ -451,16 +454,19 @@ export const oAuthRoutes = (
 
         // Make sure the caller has an authenticated session
         const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
+        const isSuperAdmin: boolean = details?.role === "SUPERADMIN";
         if (!details) {
           config.logger.debug({ grantId }, "OIDC grant - unauthorized");
           response.status(401).json({ error: "Unauthorized" });
           return;
         }
 
-        // Fetch the grant and verify that it belongs to the authenticated user
+        // Fetch the grant and verify that it belongs to the authenticated user or
+        // that the user is a super admin
         const grantIdToRevoke: string = Array.isArray(grantId) ? grantId[0] : grantId;
         const grant: Grant | undefined = await provider.Grant.find(grantIdToRevoke);
-        if (!grant || grant.accountId?.toString() !== details.id) {
+
+        if (!grant || (!isSuperAdmin && grant.accountId?.toString() !== details.id)) {
           config.logger.debug({ grantId }, "OIDC grant - not found");
           response.status(404).json({ error: "Grant not found" });
           return;
