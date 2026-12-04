@@ -35,6 +35,86 @@ afterEach(() => {
 });
 
 describe('OauthClientStore', () => {
+  it.each([
+    ['valid base64url secret', 'a'.repeat(43), true],
+    ['minimum-length secret', 'a'.repeat(32), true],
+    ['short secret', 'a'.repeat(31), false],
+    ['secret with unsupported characters', `${'a'.repeat(32)}=`, false],
+    ['non-string secret', 123, false],
+  ])('validates client secret format: %s', (_label, secret, expected) => {
+    expect(new OauthClientStore().isValidClientSecret(secret as string)).toBe(expected);
+  });
+
+  it.each([
+    undefined,
+    { results: undefined, fields: [] },
+    { results: {}, fields: [] },
+    { results: [], fields: [] },
+  ])('returns no grants when the grant query has no rows: %p', async (response) => {
+    queryTable.mockResolvedValueOnce(response);
+
+    await expect(new OauthClientStore().findActiveGrantsByUserId(config as never, 'user-1')).resolves.toEqual([]);
+    expect(queryTable).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns active grants only for active clients and applies grant defaults', async () => {
+    queryTable
+      .mockResolvedValueOnce({
+        results: [
+          {
+            grantId: 'grant-1',
+            payload: {
+              accountId: 'user-1', clientId: 'client-id', openid: { scope: 'openid', claims: ['email'] },
+              resources: { 'https://api.example.test': 'read' },
+            },
+            created: '2025-01-01', modified: '2025-01-02', expiresAt: '2025-02-01',
+          },
+          { grantId: 'no-payload' },
+          { grantId: 'wrong-user', payload: { accountId: 'other-user', clientId: 'client-id' } },
+          { grantId: 'missing-client', payload: { accountId: 'user-1', clientId: 'missing' } },
+        ],
+        fields: [],
+      })
+      .mockResolvedValueOnce({ results: [clientRow({ clientName: 'API client' })], fields: [] });
+
+    await expect(new OauthClientStore().findActiveGrantsByUserId(config as never, 'user-1')).resolves.toEqual([{
+      id: 'grant-1',
+      userId: 'user-1',
+      clientId: 'client-id',
+      clientName: 'API client',
+      scope: 'openid',
+      claims: ['email'],
+      resources: { 'https://api.example.test': 'read' },
+      expiresAt: '2025-02-01',
+      created: '2025-01-01',
+      modified: '2025-01-02',
+    }]);
+  });
+
+  it('maps grants with absent optional values to safe defaults', async () => {
+    queryTable
+      .mockResolvedValueOnce({
+        results: [{
+          grantId: 'grant-1',
+          payload: { accountId: 'user-1', clientId: 'client-id' },
+        }],
+        fields: [],
+      })
+      .mockResolvedValueOnce({ results: [clientRow({ clientName: null })], fields: [] });
+
+    await expect(new OauthClientStore().findActiveGrantsByUserId(config as never, 'user-1')).resolves.toEqual([{
+      id: 'grant-1',
+      userId: 'user-1',
+      clientId: 'client-id',
+      scope: '',
+      claims: [],
+      resources: {},
+      expiresAt: undefined,
+      created: undefined,
+      modified: undefined,
+    }]);
+  });
+
   it('loads active client metadata and normalized redirect URIs', async () => {
     queryTable.mockResolvedValueOnce({
       results: [{

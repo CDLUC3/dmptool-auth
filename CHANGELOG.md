@@ -4,6 +4,8 @@
 - Added new endpoints to support management of OAuth clients: `GET /oauth-clients/:userId`, `POST /oauth-clients`, `PUT /oauth-clients/:clientId`, and `DELETE /oauth-clients/:clientId`. These endpoints allow for fetching, creating, updating, and deleting OAuth clients respectively.
 - Refactored `app.ts` to move routes into separate files for better organization and maintainability. 
 - Added functionality to the `oAuthClientStore` to support creating, updating, and deleting OAuth clients.
+- Added `findActiveGrantsByUserId` function to the `oauthClientStore` model
+- Added `GET /oauth-grants/:userId` and `DELETE /oauth-grants:/grantId` endpoints
 
 ## v1.0.2
 - Added `POST /email-confirmation/token` and `POST /email-confirmation/confirm` so users can confirm alias email addresses they added to their account. Confirming an email claims open template and project invitations sent to it and removes unconfirmed copies on other accounts. The confirmation email tells the user to sign in with the email they normally use, not the one being confirmed [#106]
