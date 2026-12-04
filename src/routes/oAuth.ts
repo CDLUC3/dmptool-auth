@@ -472,9 +472,13 @@ export const oAuthRoutes = (
           return;
         }
 
-        // Revoke the grant
-        await provider.Grant.adapter.revokeByGrantId(grantIdToRevoke);
+        if (!grant.jti) {
+          config.logger.debug({ grantId }, "OIDC grant - not found for revocation");
+          response.status(404).json({ error: "Grant not found for revocation" });
+          return;
+        }
 
+        await grant.destroy();
         config.logger.debug({ grantId }, "OIDC grant - destroyed");
         response.status(204).json({ success: true });
       } catch (error) {

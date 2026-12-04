@@ -55,6 +55,7 @@ const createRouteHarness = (promptName = 'login') => {
     addOIDCClaims: jest.fn(),
     addResourceScope: jest.fn(),
     save: jest.fn<() => Promise<string>>().mockResolvedValue('grant-1'),
+    destroy: jest.fn(),
   };
   class GrantMock {
     addOIDCScope = createdGrant.addOIDCScope;
@@ -63,14 +64,12 @@ const createRouteHarness = (promptName = 'login') => {
     save = createdGrant.save;
   }
   const findGrant = jest.fn<(grantId: string) => Promise<typeof createdGrant | undefined>>();
-  const revokeByGrantId = jest.fn<(grantId: string) => Promise<void>>();
   const provider = {
     interactionDetails,
     interactionFinished,
     callback,
     Grant: Object.assign(GrantMock, {
       find: findGrant,
-      adapter: { revokeByGrantId },
     }),
   } as unknown as Provider;
   const authenticate = jest.fn();
@@ -95,7 +94,6 @@ const createRouteHarness = (promptName = 'login') => {
     callback,
     createdGrant,
     findGrant,
-    revokeByGrantId,
     authenticate,
     verifyAccessToken,
     logger,
@@ -300,7 +298,7 @@ describe('OAuth routes', () => {
 
   it('authorizes OAuth grant revocation and handles missing grants and failures', async () => {
     const harness = createRouteHarness();
-    const grant = { accountId: "user-1" };
+    const grant = { accountId: "user-1", jti: "test-jti", destroy: harness.createdGrant.destroy };
 
     await request(harness.app).delete("/oauth-grants/grant-1").expect(401, { error: "Unauthorized" });
 
@@ -311,18 +309,18 @@ describe('OAuth routes', () => {
     harness.findGrant.mockResolvedValueOnce({ accountId: "other-user" } as never);
     await request(harness.app).delete("/oauth-grants/grant-1").set("Cookie", "access=valid")
       .expect(404, { error: "Grant not found" });
-    expect(harness.revokeByGrantId).not.toHaveBeenCalled();
+    expect(harness.createdGrant.destroy).not.toHaveBeenCalled();
 
     harness.findGrant.mockResolvedValueOnce(grant as never);
     await request(harness.app).delete("/oauth-grants/grant-1").set("Cookie", "access=valid").expect(204);
-    expect(harness.revokeByGrantId).toHaveBeenCalledWith("grant-1");
+    expect(harness.createdGrant.destroy).toHaveBeenCalledTimes(1);
 
     harness.findGrant.mockRejectedValueOnce(new Error("grant lookup failed"));
     await request(harness.app).delete("/oauth-grants/grant-2").set("Cookie", "access=valid")
       .expect(500, { error: "Unable to revoke grant at this time." });
 
     harness.findGrant.mockResolvedValueOnce(grant as never);
-    harness.revokeByGrantId.mockRejectedValueOnce(new Error("revoke failed"));
+    harness.createdGrant.destroy.mockRejectedValueOnce(new Error("revoke failed"));
     await request(harness.app).delete("/oauth-grants/grant-3").set("Cookie", "access=valid")
       .expect(500, { error: "Unable to revoke grant at this time." });
 
@@ -336,7 +334,7 @@ describe('OAuth routes', () => {
     harness.findGrant.mockResolvedValueOnce(grant as never);
     await request(harness.app).delete("/oauth-grants/grant-1").set("Cookie", "access=valid")
       .expect(204);
-    expect(harness.revokeByGrantId).toHaveBeenLastCalledWith("grant-1");
+    expect(harness.createdGrant.destroy).toHaveBeenCalledTimes(3);
   });
 
   it('returns bad requests when defensive path parameter checks receive missing values', async () => {
