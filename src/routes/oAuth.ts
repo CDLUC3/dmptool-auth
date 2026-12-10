@@ -2,8 +2,11 @@ import type { Express, NextFunction, Request, Response } from "express";
 import type {
   AddOAuthClientInput,
   Config,
+  ExternalOAuthConnectionAttempt,
   OAuthClient,
   OAuthGrant,
+  OrcidTokens,
+  PublicUser,
   TokenClaims,
   UpdateOAuthClientInput,
 } from "../types.js";
@@ -14,6 +17,8 @@ import { OauthClientStore } from "../models/oauthClientStore.js";
 import { signedInUser } from "./auth.js";
 import type { TokenService } from "../tokenService.js";
 import { nocache } from "./noCache.js";
+import { OrcidService } from "../orcid.js";
+import { ExternalOAuthConnection } from "../models/externalOauthConnectionStore.js";
 
 /**
  * Sets up the OAuth routes for the Express application.
@@ -486,6 +491,128 @@ export const oAuthRoutes = (
         response.status(500).json({ error: "Unable to revoke grant at this time." });
       }
     },
+  );
+
+  /**
+   * Endpoint to redirect the user to the specified external service to begin the OAuth
+   * authorization code workflow.
+   *
+   * @route POST /oauth-connect/
+   * @param request The Express request object
+   * @param response The Express response object
+   * @param next The next middleware function in the stack
+   * @returns A JSON response indicating the success or failure of the operation
+   */
+  app.all(
+    '/orcid-passthru/',
+    async (request: Request, response: Response): Promise<void> => {
+      // The user must be signed in to initiate the OAuth workflow
+      const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
+      if (!details) {
+        config.logger.debug("OIDC passthru - unauthorized");
+        response.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      const orcid = new OrcidService(config.orcid);
+      const orcidUrl: string = orcid.authorizationUrl(details.jti);
+
+      config.logger.debug({ orcidUrl }, "OIDC passthru - redirecting to ORCID");
+      response.redirect(302, orcidUrl);
+    }
+  );
+
+  app.all(
+    '/orcid-callback/:jti',
+    async (request: Request, response: Response): Promise<void> => {
+      const { jti } = request.params;
+      const { code } = request.query;
+
+      // Validate the request params and body for required parameters
+      if (!code || !jti) {
+        config.logger.debug("ORCID callback - missing code or jti");
+        response.status(400).json({ error: "Invalid request parameters" });
+        return;
+      }
+
+      // The user must be signed in to initiate the OAuth workflow
+      const details: TokenClaims | undefined = await signedInUser(config, request, tokens);
+      if (!details || !details.jti) {
+        config.logger.debug("OIDC passthru - unauthorized");
+        response.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+
+      // Make sure the jti in the request params matches the jti in the user's session
+      if (details.jti !== jti) {
+        config.logger.debug({ jti, sessionJti: details.jti }, "ORCID callback - jti mismatch");
+        response.status(400).json({ error: "Invalid request parameters" });
+        return;
+      }
+
+      // Exchange the auth code for tokens and fetch the user's ORCID record
+      const orcid = new OrcidService(config.orcid);
+      try {
+        let orcidTokens: OrcidTokens = await orcid.exchangeCode(code as string);
+
+        if (!orcidTokens || !orcidTokens.orcid || !orcidTokens.access_token) {
+          config.logger.debug({ jti }, "ORCID callback - failed to exchange code for tokens");
+          response.status(500).json({ error: "Unable to exchange ORCID code for tokens at this time." });
+          return;
+        }
+
+        // Make sure we can fetch the user's ORCID record with the access token
+        const record: unknown = await orcid.readRecord(orcidTokens.orcid, orcidTokens.access_token, {
+          refreshToken: orcidTokens.refresh_token,
+          expiresAt: new Date(Date.now() + orcidTokens.expires_in * 1000),
+          onRefresh: (refreshed: OrcidTokens): void => {
+            orcidTokens = refreshed;
+          },
+        });
+        if (record) {
+          config.logger.debug({ jti, orcid: orcidTokens.orcid }, "ORCID callback - success");
+
+          // fetch the currently logged in user
+          const user: PublicUser | undefined = await users.findById(details.id);
+          if (!user) {
+            config.logger.debug({ jti, orcid: orcidTokens.orcid }, "ORCID callback - user not found");
+            response.status(404).json({ error: "User not found" });
+            return;
+          }
+
+          // Update the user's ORCID id
+          const fullOrcid = `${config.orcid.baseIdUrl}/${orcidTokens.orcid}`;
+          if (!(await users.setOrcid(details.id, fullOrcid))) {
+            config.logger.debug({ jti, orcid: orcidTokens.orcid }, "ORCID callback - failed to set ORCID");
+            response.status(500).json({ error: "Unable to set ORCID at this time." });
+            return;
+          }
+
+          // Add the tokens to the user's external OAuth connections
+          const externalOauthConnectionStore = new ExternalOAuthConnection(config);
+          const connectionAttempt: ExternalOAuthConnectionAttempt = await externalOauthConnectionStore.create({
+            userId: Number(details.id),
+            externalServiceName: 'ORCID',
+            accessToken: orcidTokens.access_token,
+            expiresIn: orcidTokens.expires_in,
+            refreshToken: orcidTokens.refresh_token
+          });
+
+          if (!connectionAttempt.success) {
+            config.logger.debug({ jti, orcid: orcidTokens.orcid }, "ORCID callback - failed to save tokens");
+            response.status(500).json({ error: "Unable to save ORCID tokens at this time." });
+            return;
+          }
+
+          response.status(201).json({ success: true, orcid: fullOrcid });
+        } else {
+          config.logger.debug({ jti, orcid: orcidTokens.orcid }, "ORCID callback - failed to fetch record");
+          response.status(500).json({ error: "Unable to fetch ORCID record at this time." });
+        }
+      } catch (error) {
+        config.logger.error({ error }, "ORCID callback - error exchanging code for tokens");
+        response.status(500).json({ error: "Unable to complete ORCID authentication at this time." });
+      }
+    }
   );
 
   /**

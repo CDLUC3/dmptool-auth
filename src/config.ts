@@ -256,5 +256,15 @@ export const loadConfig = async (logger: Logger): Promise<Config> => {
     },
 
     oidcClients,
+
+    orcid: {
+      baseIdUrl: process.env.ORCID_URL ?? 'https://orcid.org',
+      baseApiUrl: process.env.ORCID_BASE_URL ?? 'https://api.sandbox.orcid.org/v3.0/',
+      authUrl: process.env.ORCID_AUTH_URL ?? 'https://sandbox.orcid.org/oauth/authorize',
+      tokenUrl: process.env.ORCID_TOKEN_URL ?? 'https://sandbox.orcid.org/oauth/token',
+      callbackUrl: process.env.ORCID_CALLBACK_URL ?? 'https://example.com/orcid/callback',
+      clientId: process.env.ORCID_CLIENT_ID ?? 'DUMMY_CLIENT_ID',
+      clientSecret: process.env.ORCID_CLIENT_SECRET ?? 'DUMMY_CLIENT_SECRET'
+    }
   };
 };

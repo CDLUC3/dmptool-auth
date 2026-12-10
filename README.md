@@ -15,6 +15,33 @@ The Compose setup connects to the Apollo MySQL, Valkey, and LocalStack services 
 
 The database credentials are not read from `MYSQL_URL` or `REDIS_URL`. At startup, the service reads `RdsUsername` and `RdsPassword` from AWS Systems Manager Parameter Store for `DEPLOYMENT_ENV`. The AWS credential provider chain must be able to read those parameters.
 
+## ORCID client
+
+`src/orcid.ts` provides a server-side Member API client for authorization-code
+exchange, token refresh, reading a record, and adding a work. It requests
+`/read-limited` and `/activities/update`; ORCID Member API credentials are required.
+Construct it with the authorization and token endpoint URLs, registered callback
+URI, versioned Member API base URL, client ID, and client secret. The existing
+`config.orcid` fields match the client configuration, but the caller must also
+supply `tokenUrl` (the sandbox endpoint is `https://sandbox.orcid.org/oauth/token`;
+production uses `https://orcid.org/oauth/token`). Sandbox and production endpoints
+and credentials must belong to the same ORCID environment.
+
+The client is not yet connected to routes or persistent storage. The caller must
+generate a cryptographically random, short-lived, single-use state bound to the
+authenticated user and browser session, verify and consume it on the callback,
+and exchange the code immediately. Store access and refresh tokens encrypted,
+alongside the ORCID iD, granted scopes, and expiration; do not expose tokens to
+the browser or logs. Verify the granted scopes before relying on them. On refresh,
+securely persist the returned tokens; the old access token is not automatically
+revoked. ORCID can revoke access, so callers must handle authorization errors.
+
+Works use ORCID's v3.0 JSON format; see the
+[ORCID work tutorial](https://github.com/ORCID/ORCID-Source/blob/main/orcid-api-web/tutorial/works.md).
+Save the returned put-code for future updates. If ORCID reports a successful
+creation without a usable put-code, reconcile the record before retrying to
+avoid duplicates. No OIDC ID token is requested or validated by this client.
+
 ## Routes
 
 All routes are rooted at `ISSUER`. Routes marked **CSRF** require a valid `X-CSRF-Token` header obtained from `GET /csrf`; consuming one returns a replacement token in the same header.

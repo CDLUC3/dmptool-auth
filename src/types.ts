@@ -61,6 +61,8 @@ export interface Config {
   };
 
   ses: SesConnectionParams;
+
+  orcid: OrcidConfig;
 }
 
 // AWS SES connection parameters. These are used to send emails from the auth service.
@@ -76,8 +78,8 @@ export interface SesConnectionParams {
 // statement is executed, or a ResultSetHeader when an INSERT, UPDATE, or DELETE statement is executed.
 // Fields is an array of field metadata.
 export interface dbQueryResponse {
-  results: unknown[] | ResultSetHeader,
-  fields: unknown[]
+  results: unknown[] | ResultSetHeader;
+  fields: unknown[];
 }
 
 // A row from the authKeys table in the database. The jwks field contains a JSON string or object representing
@@ -148,7 +150,7 @@ export interface User {
 
 // A public user object that omits the passwordHash and ssoId fields.
 // This is used when returning user data to clients.
-export type PublicUser = Omit<User, 'passwordHash' | 'ssoId'>;
+export type PublicUser = Omit<User, "passwordHash" | "ssoId">;
 
 // Our DB schema uses CamelCase for column names, but oidc-provider expects snake_case.
 // We define two interfaces to represent the same data in both formats.
@@ -182,15 +184,15 @@ export interface OAuthClient {
 }
 
 export interface OAuthClientMetadata {
-  contactName?: string;  // The contact name for the client (optional)
+  contactName?: string; // The contact name for the client (optional)
   contactEmail?: string; // The contact email for the client (optional)
 }
 
 // The input for adding a new OAuth client. This is used when registering a new client with the auth service.
 export interface AddOAuthClientInput {
-  contactName: string;  // The contact name for the client
+  contactName: string; // The contact name for the client
   contactEmail: string; // The contact email for the client
-  clientName?: string;  // The name of the client (optional)
+  clientName?: string; // The name of the client (optional)
   redirectUris?: string[]; // The redirect URIs for the client (optional)
 }
 
@@ -214,7 +216,7 @@ export interface OAuthGrantRow {
     openid: {
       scope: string;
       claims: string[];
-    }
+    };
     resources: Record<string, string>;
     iat: number;
     exp: number;
@@ -226,7 +228,7 @@ export interface OAuthGrantRow {
 
 // A grant object used in the application. This represents an OAuth grant that has been
 // issued to a client for a user.
-export interface OAuthGrant{
+export interface OAuthGrant {
   id: string;
   userId: string;
   clientId: string;
@@ -280,4 +282,55 @@ export interface ShibbolethAssertion {
   givenName?: string;
   surName?: string;
   sessionId?: string;
+}
+
+// The data stored in the database for an external OAuth connection.
+export interface ExternalOAuthConnectionRow {
+  id: number;
+  userId: number;
+  externalServiceName: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: Date;
+  revokedAt?: Date;
+  created: Date;
+  modified: Date;
+}
+
+// An external OAuth connection object used in the application.
+// This represents an OAuth connection that has been established with
+// an external service for a user.
+export interface ExternalOAuthConnectionInput {
+  userId: number;
+  externalServiceName: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresIn: number;
+}
+
+// The result of an attempt to create or update an external OAuth connection.
+export interface ExternalOAuthConnectionAttempt {
+  success: boolean;
+  errors?: Record<string, string>;
+}
+
+// The configuration for the ORCID API.
+export interface OrcidConfig {
+  baseIdUrl: string;
+  authUrl: string;
+  tokenUrl: string;
+  callbackUrl: string;
+  baseApiUrl: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+// ORCID token information returned from the ORCID API.
+export interface OrcidTokens {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+  scope: string;
+  orcid: string;
 }

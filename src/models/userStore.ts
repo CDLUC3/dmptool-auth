@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { queryTable } from '@dmptool/utils';
 import type { Config, dbQueryResponse, PublicUser, SsoEntityRow, User, UserRow } from '../types.js';
-import { normalizeEmail } from '../utils.js';
+import { getPepperedValue, hashValue, isNullableString, normalizeEmail } from "../utils.js";
 
 const passwordSpecialCharacters = /[`!@#$%^&*_+\-=?~\s]/;
 const disallowedPasswordCharacters = /[(){}[\]|\\:;"'<>,./]/;
@@ -122,15 +122,6 @@ const isValidPassword = (password: string): boolean =>
   && !disallowedPasswordCharacters.test(password);
 
 /**
- * Type guard to check if a value is either a string or null.
- *
- * @param value The value to check.
- * @returns True if the value is a string or null, false otherwise.
- */
-const isNullableString = (value: unknown): value is string | null =>
-  typeof value === 'string' || value === null;
-
-/**
  * Type guard to check if a database row conforms to the UserRow interface.
  *
  * @param row The database row to check.
@@ -167,31 +158,6 @@ const calculateRemainingSignInAttempts = (
  */
 export class UserStore {
   constructor(private readonly config: Config) { }
-
-  /**
-   * Gets a peppered version of the password using the configured pepper secret.
-   *
-   * @param password - The password to pepper.
-   * @returns The peppered password string.
-   */
-  private getPepperedPassword(password: string): string {
-    return crypto
-      .createHmac('sha256', this.config.pepperSecret)
-      .update(password.trim())
-      .digest('hex');
-  }
-
-  /**
-   * Hashes a password using bcrypt with the configured number of salt rounds.
-   *
-   * @param password - The password to hash.
-   * @returns A Promise that resolves to the hashed password string.
-   */
-  private async hashPassword(password: string): Promise<string> {
-    const peppered: string = this.getPepperedPassword(password);
-    const salt: string = await bcrypt.genSalt(this.config.bcryptSaltRounds);
-    return await bcrypt.hash(peppered, salt);
-  }
 
   /**
    * Generates a random password of the requested length that meets the password validation criteria.
@@ -274,7 +240,7 @@ export class UserStore {
     if (existing) errors['general'] = 'A user with this email already exists';
 
     // Hash the password using bcrypt
-    const passwordHash: string = await this.hashPassword(input.password);
+    const passwordHash: string = await hashValue(input.password, this.config.pepperSecret, this.config.bcryptSaltRounds);
     if (Object.keys(errors).length > 0) {
       return { signupFailed: true, errors } as SignupAttempt;
     }
@@ -282,7 +248,7 @@ export class UserStore {
     // If an SSO id is provided encrypt it before storing it in the database
     let encryptedSsoId: string | null = null;
     if (input.ssoId) {
-      encryptedSsoId = this.getPepperedPassword(input.ssoId);
+      encryptedSsoId = getPepperedValue(input.ssoId, this.config.pepperSecret);
     }
 
     const response: dbQueryResponse = await queryTable(
@@ -391,7 +357,7 @@ export class UserStore {
     if (user.locked) return publicUser(user);
 
     // Compare the provided password with the stored password hash
-    const passwordHash: string = this.getPepperedPassword(password);
+    const passwordHash: string = getPepperedValue(password, this.config.pepperSecret);
     if (!(await bcrypt.compare(passwordHash, user.passwordHash))) {
       const lockThreshold = this.config.maxFailedSignInAttempts - 1;
       const increment = await queryTable(
@@ -451,7 +417,7 @@ export class UserStore {
   async resetPassword(id: string, password: string): Promise<boolean> {
     if (!isValidPassword(password)) throw new Error('Invalid password format');
 
-    const passwordHash: string = await this.hashPassword(password);
+    const passwordHash: string = await hashValue(password, this.config.pepperSecret, this.config.bcryptSaltRounds);
     const response: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
       `UPDATE ${usersTable} SET password = ?, tokenVersion = tokenVersion + 1
@@ -473,7 +439,7 @@ export class UserStore {
   async changePassword(id: string, currentPassword: string, newPassword: string): Promise<boolean> {
     if (!isValidPassword(newPassword)) throw new Error('Invalid password format');
 
-    const pepperedPassword: string = this.getPepperedPassword(currentPassword);
+    const pepperedPassword: string = getPepperedValue(this.config.pepperSecret, currentPassword);
     const user: User | undefined = await this.findRaw(
       `SELECT u.id, u.password, u.role, u.givenName, u.surName, u.affiliationId, u.languageId, u.ssoId, u.tokenVersion, ue.email, u.locked, u.failed_sign_in_attempts
        FROM ${usersTable} u JOIN ${userEmailsTable} ue ON ue.userId = u.id AND ue.isPrimary = 1
@@ -509,7 +475,7 @@ export class UserStore {
    */
   async linkSsoId(userId: string, ssoId: string): Promise<void> {
     // Encrypt the SSO ID before storing it in the database
-    const encryptedSsoId: string | null = this.getPepperedPassword(ssoId);
+    const encryptedSsoId: string | null = getPepperedValue(this.config.pepperSecret, ssoId);
 
     const response: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
@@ -519,6 +485,23 @@ export class UserStore {
     if (!response.results || Array.isArray(response.results) || (response.results as ResultSetHeader).affectedRows === 0) {
       throw new Error(`Unable to link SSO identity for user ${userId}`);
     }
+  }
+
+  /**
+   * Sets the ORCID for a user in the database.
+   *
+   * @param userId The ID of the user to update.
+   * @param orcid The ORCID to set for the user.
+   * @returns true if the update was successful, false otherwise.
+   * @throws Will throw an error if the update fails or if no rows are affected.
+   */
+  async setOrcid(userId: string, orcid: string): Promise<boolean> {
+    const response: dbQueryResponse = await queryTable(
+      { ...this.config.database, logger: this.config.logger },
+      `UPDATE ${usersTable} SET orcid = ? WHERE id = ? AND active = 1`,
+      [orcid, userId],
+    );
+    return Boolean(response.results && (response.results as ResultSetHeader).affectedRows > 0);
   }
 
   /**
@@ -562,7 +545,7 @@ export class UserStore {
    * @returns The user if found, otherwise undefined.
    */
   async findBySsoId(ssoId: string): Promise<PublicUser | undefined> {
-    const encryptedSsoId: string | null = this.getPepperedPassword(ssoId);
+    const encryptedSsoId: string | null = getPepperedValue(this.config.pepperSecret, ssoId);
     const sql = `SELECT u.id, u.password, u.role, u.givenName, u.surName, u.affiliationId, u.languageId,
          u.ssoId, u.tokenVersion, ue.email, u.locked, u.failed_sign_in_attempts
        FROM ${usersTable} u JOIN ${userEmailsTable} ue ON ue.userId = u.id AND ue.isPrimary = 1 
