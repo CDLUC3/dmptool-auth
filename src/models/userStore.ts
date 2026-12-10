@@ -248,7 +248,7 @@ export class UserStore {
     // If an SSO id is provided encrypt it before storing it in the database
     let encryptedSsoId: string | null = null;
     if (input.ssoId) {
-      encryptedSsoId = getPepperedValue(input.ssoId, this.config.pepperSecret);
+      encryptedSsoId = getPepperedValue(this.config.pepperSecret, input.ssoId);
     }
 
     const response: dbQueryResponse = await queryTable(
@@ -357,7 +357,7 @@ export class UserStore {
     if (user.locked) return publicUser(user);
 
     // Compare the provided password with the stored password hash
-    const passwordHash: string = getPepperedValue(password, this.config.pepperSecret);
+    const passwordHash: string = getPepperedValue(this.config.pepperSecret, password);
     if (!(await bcrypt.compare(passwordHash, user.passwordHash))) {
       const lockThreshold = this.config.maxFailedSignInAttempts - 1;
       const increment = await queryTable(

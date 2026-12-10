@@ -15,7 +15,8 @@ const table: string = process.env.DB_EXTERNAL_OAUTH_CONNECTIONS_TABLE || "extern
  * List of valid/supported External service connections
  */
 export const ExternalServiceNameMap = {
-  orcid: 'ORCID'
+  orcid: 'ORCID',
+  ORCID: 'ORCID',
 }
 
 /**

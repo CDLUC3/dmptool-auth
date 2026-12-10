@@ -6,6 +6,8 @@ import type { Provider } from 'oidc-provider';
 import { buildApp, database, resetTestState, interactionUid } from './helpers.js';
 const { oAuthRoutes } = await import('../oAuth.js');
 const { OauthClientStore } = await import('../../models/oauthClientStore.js');
+const { OrcidService } = await import('../../orcid.js');
+const { ExternalOAuthConnection } = await import('../../models/externalOauthConnectionStore.js');
 
 const mockToken = {
   id: "user-1",
@@ -73,14 +75,28 @@ const createRouteHarness = (promptName = 'login') => {
     }),
   } as unknown as Provider;
   const authenticate = jest.fn();
-  const users = { authenticate };
+  const findById = jest.fn().mockResolvedValue({ id: 'user-1' });
+  const setOrcid = jest.fn().mockResolvedValue(true);
+  const users = { authenticate, findById, setOrcid };
   const verifyAccessToken = jest.fn().mockResolvedValue(mockToken as never);
   const tokens = { verifyAccessToken };
   const logger = { debug: jest.fn(), error: jest.fn() };
   const app = express();
   app.use(express.json());
   app.use(cookieParser());
-  oAuthRoutes({ logger, tokens: { access: 'access' } } as never, app, provider, tokens as never, users as never);
+  oAuthRoutes({
+    logger,
+    tokens: { access: 'access' },
+    orcid: {
+      baseIdUrl: 'https://orcid.org',
+      authUrl: 'https://sandbox.orcid.org/oauth/authorize',
+      tokenUrl: 'https://sandbox.orcid.org/oauth/token',
+      callbackUrl: 'https://auth.example.test/orcid/callback',
+      baseApiUrl: 'https://api.sandbox.orcid.org/v3.0',
+      clientId: 'test-client-id',
+      clientSecret: 'test-client-secret',
+    },
+  } as never, app, provider, tokens as never, users as never);
   app.use((error: Error, _request: Request, response: Response, next: (error?: Error) => void) => {
     void next;
     response.status(500).json({ message: error.message });
@@ -95,6 +111,8 @@ const createRouteHarness = (promptName = 'login') => {
     createdGrant,
     findGrant,
     authenticate,
+    findById,
+    setOrcid,
     verifyAccessToken,
     logger,
   };
@@ -826,5 +844,47 @@ describe('OAuth routes', () => {
       .expect(400);
     expect(consumedCode.headers['content-type']).toMatch(/^application\/json/);
     expect(consumedCode.body).toMatchObject({ error: 'invalid_grant' });
+  });
+
+  it('handles ORCID passthru authorization checks and redirecting', async () => {
+    const harness = createRouteHarness();
+
+    await request(harness.app).get('/orcid-passthru/').expect(401, { error: 'Unauthorized' });
+
+    const redirected = await request(harness.app).get('/orcid-passthru/').set('Cookie', 'access=valid').expect(302);
+    expect(redirected.headers.location).toContain('sandbox.orcid.org/oauth/authorize');
+    expect(redirected.headers.location).toContain('client_id=test-client-id');
+  });
+
+  it('handles ORCID callback validation and success/error paths', async () => {
+    const harness = createRouteHarness();
+    const exchangeCode = jest.spyOn(OrcidService.prototype, 'exchangeCode');
+    const readRecord = jest.spyOn(OrcidService.prototype, 'readRecord');
+    const createConnection = jest.spyOn(ExternalOAuthConnection.prototype, 'create');
+
+    await request(harness.app).get('/orcid-callback/token-id').expect(400, { error: 'Invalid request parameters' });
+    await request(harness.app).get('/orcid-callback/token-id').query({ code: 'abc' })
+      .expect(401, { error: 'Unauthorized' });
+    await request(harness.app).get('/orcid-callback/not-token-id').set('Cookie', 'access=valid').query({ code: 'abc' })
+      .expect(400, { error: 'Invalid request parameters' });
+
+    exchangeCode.mockResolvedValueOnce({
+      access_token: 'access-token',
+      refresh_token: 'refresh-token',
+      token_type: 'bearer',
+      expires_in: 3600,
+      scope: '/read-limited /activities/update',
+      orcid: '0000-0002-1825-0097',
+    });
+    readRecord.mockResolvedValueOnce({ record: true });
+    createConnection.mockResolvedValueOnce({ success: true });
+    harness.findById.mockResolvedValueOnce({ id: 'user-1' });
+    harness.setOrcid.mockResolvedValueOnce(true);
+    await request(harness.app).get('/orcid-callback/token-id').set('Cookie', 'access=valid').query({ code: 'abc' })
+      .expect(201, { success: true, orcid: 'https://orcid.org/0000-0002-1825-0097' });
+
+    exchangeCode.mockRejectedValueOnce(new Error('exchange failed'));
+    await request(harness.app).get('/orcid-callback/token-id').set('Cookie', 'access=valid').query({ code: 'abc' })
+      .expect(500, { error: 'Unable to complete ORCID authentication at this time.' });
   });
 });

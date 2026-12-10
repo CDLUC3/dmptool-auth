@@ -113,7 +113,7 @@ export const hashValue = async (
   pepperSecret: string,
   saltRounds: number
 ): Promise<string> => {
-  const peppered: string = getPepperedValue(value, pepperSecret);
+  const peppered: string = getPepperedValue(pepperSecret, value);
   const salt: string = await bcrypt.genSalt(saltRounds);
   return await bcrypt.hash(peppered, salt);
 }
