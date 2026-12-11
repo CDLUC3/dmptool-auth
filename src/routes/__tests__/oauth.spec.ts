@@ -75,8 +75,8 @@ const createRouteHarness = (promptName = 'login') => {
     }),
   } as unknown as Provider;
   const authenticate = jest.fn();
-  const findById = jest.fn().mockResolvedValue({ id: 'user-1' });
-  const setOrcid = jest.fn().mockResolvedValue(true);
+  const findById = jest.fn().mockResolvedValue({ id: 'user-1' } as never);
+  const setOrcid = jest.fn().mockResolvedValue(true as never);
   const users = { authenticate, findById, setOrcid };
   const verifyAccessToken = jest.fn().mockResolvedValue(mockToken as never);
   const tokens = { verifyAccessToken };
@@ -338,7 +338,7 @@ describe('OAuth routes', () => {
       .expect(500, { error: "Unable to revoke grant at this time." });
 
     harness.findGrant.mockResolvedValueOnce(grant as never);
-    harness.createdGrant.destroy.mockRejectedValueOnce(new Error("revoke failed"));
+    harness.createdGrant.destroy.mockRejectedValueOnce(new Error("revoke failed") as never);
     await request(harness.app).delete("/oauth-grants/grant-3").set("Cookie", "access=valid")
       .expect(500, { error: "Unable to revoke grant at this time." });
 
@@ -878,10 +878,10 @@ describe('OAuth routes', () => {
     });
     readRecord.mockResolvedValueOnce({ record: true });
     createConnection.mockResolvedValueOnce({ success: true });
-    harness.findById.mockResolvedValueOnce({ id: 'user-1' });
-    harness.setOrcid.mockResolvedValueOnce(true);
+    harness.findById.mockResolvedValueOnce({ id: 'user-1' } as never);
+    harness.setOrcid.mockResolvedValueOnce(true as never);
     await request(harness.app).get('/orcid-callback/token-id').set('Cookie', 'access=valid').query({ code: 'abc' })
-      .expect(201, { success: true, orcid: 'https://orcid.org/0000-0002-1825-0097' });
+      .expect(302);
 
     exchangeCode.mockRejectedValueOnce(new Error('exchange failed'));
     await request(harness.app).get('/orcid-callback/token-id').set('Cookie', 'access=valid').query({ code: 'abc' })

@@ -591,10 +591,10 @@ export const oAuthRoutes = (
           const externalOauthConnectionStore = new ExternalOAuthConnection(config);
           const connectionAttempt: ExternalOAuthConnectionAttempt = await externalOauthConnectionStore.create({
             userId: Number(details.id),
-            externalServiceName: 'ORCID',
+            externalServiceName: "ORCID",
             accessToken: orcidTokens.access_token,
             expiresIn: orcidTokens.expires_in,
-            refreshToken: orcidTokens.refresh_token
+            refreshToken: orcidTokens.refresh_token,
           });
 
           if (!connectionAttempt.success) {
@@ -603,7 +603,13 @@ export const oAuthRoutes = (
             return;
           }
 
-          response.status(201).json({ success: true, orcid: fullOrcid });
+
+          // If there is a valid access token, redirect to the user's profile because they were
+          // linking their account.
+          response
+            .status(302)
+            .location("/account/connections?linked-orcid=true")
+            .send();
         } else {
           config.logger.debug({ jti, orcid: orcidTokens.orcid }, "ORCID callback - failed to fetch record");
           response.status(500).json({ error: "Unable to fetch ORCID record at this time." });
