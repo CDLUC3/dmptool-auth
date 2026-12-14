@@ -1,5 +1,3 @@
-import crypto from 'node:crypto';
-import bcrypt from 'bcryptjs';
 import type { PublicUser } from "./types.js";
 
 /**
@@ -82,38 +80,3 @@ export const safeReturnTo = (value: unknown): string | undefined => {
  */
 export const isNullableString = (value: unknown): value is string | null =>
   typeof value === 'string' || value === null;
-
-/**
- * Gets a peppered version of a value using the configured pepper secret.
- *
- * @param value - The value to pepper.
- * @param pepperSecret - The secret used to pepper the value.
- * @returns The peppered value string.
- */
-export const getPepperedValue = (
-  pepperSecret: string,
-  value: string
-): string => {
-  return crypto
-    .createHmac('sha256', pepperSecret)
-    .update(value.trim())
-    .digest('hex');
-}
-
-/**
- * Hashes a value using bcrypt with the configured number of salt rounds.
- *
- * @param value - The value to hash.
- * @param pepperSecret - The secret used to pepper the value before hashing.
- * @param saltRounds - The number of salt rounds to use for bcrypt hashing.
- * @returns A Promise that resolves to the hashed value string.
- */
-export const hashValue = async (
-  value: string,
-  pepperSecret: string,
-  saltRounds: number
-): Promise<string> => {
-  const peppered: string = getPepperedValue(pepperSecret, value);
-  const salt: string = await bcrypt.genSalt(saltRounds);
-  return await bcrypt.hash(peppered, salt);
-}
