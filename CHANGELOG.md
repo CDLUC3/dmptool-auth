@@ -1,7 +1,7 @@
 # dmptool-auth CHANGELOG
 
 ## v1.0.3
-- Added new ORCID `pepperSecret` environment variable that is used to hash ORCID access/refresh tokens
+- Added new ORCID `externalOAuthSecret` and `orcid.salt` environment variable that is used to hash ORCID access/refresh tokens
 - Added new endpoints to support management of OAuth clients: `GET /oauth-clients/:userId`, `POST /oauth-clients`, `PUT /oauth-clients/:clientId`, and `DELETE /oauth-clients/:clientId`. These endpoints allow for fetching, creating, updating, and deleting OAuth clients respectively.
 - Refactored `app.ts` to move routes into separate files for better organization and maintainability. 
 - Added functionality to the `oAuthClientStore` to support creating, updating, and deleting OAuth clients.

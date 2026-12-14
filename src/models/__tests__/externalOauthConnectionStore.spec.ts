@@ -8,15 +8,26 @@ const { ExternalOAuthConnection } = await import('../externalOauthConnectionStor
 const config = {
   database: {},
   orcid: {
-    pepperSecret: 'test-pepper-secret',
+    salt: 'test-orcid-salt',
   },
+  currentExternalOAuthSecret: 'test-external-oauth-secret',
   logger: { error: jest.fn(), debug: jest.fn() },
 };
 
-const pepper = (value: string): string => crypto
-  .createHmac('sha256', config.orcid.pepperSecret)
-  .update(value.trim())
-  .digest('hex');
+const decryptToken = (value: string): string => {
+  const [version, encodedIv, encodedAuthTag, encodedCiphertext] = value.split(':');
+  if (version !== 'v1' || !encodedIv || !encodedAuthTag) {
+    throw new Error('Invalid encrypted token format');
+  }
+
+  const key = crypto.scryptSync(config.currentExternalOAuthSecret, config.orcid.salt, 32);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(encodedIv, 'base64'));
+  decipher.setAuthTag(Buffer.from(encodedAuthTag, 'base64'));
+  return Buffer.concat([
+    decipher.update(Buffer.from(encodedCiphertext ?? '', 'base64')),
+    decipher.final(),
+  ]).toString('utf8');
+};
 
 const validRow = {
   id: 11,
@@ -53,10 +64,19 @@ describe('ExternalOAuthConnection', () => {
         accessToken: 'Access token is required',
       },
     });
+    await expect(store.create({
+      userId: 7,
+      externalServiceName: '',
+      accessToken: 'token',
+      expiresIn: 3600,
+    } as never)).resolves.toEqual({
+      success: false,
+      errors: { externalServiceName: 'Unknown service' },
+    });
     expect(queryTable).not.toHaveBeenCalled();
   });
 
-  it('creates a new external OAuth connection and peppers tokens', async () => {
+  it('creates a connection with encrypted access and refresh tokens', async () => {
     const store = new ExternalOAuthConnection(config as never);
     queryTable.mockResolvedValueOnce({ results: { affectedRows: 1 }, fields: [] });
 
@@ -70,13 +90,28 @@ describe('ExternalOAuthConnection', () => {
 
     expect(queryTable).toHaveBeenCalledTimes(1);
     const values = queryTable.mock.calls[0]?.[2] as unknown[];
-    expect(values).toEqual([
-      7,
-      'ORCID',
-      pepper(' access-token '),
-      pepper(' refresh-token '),
-      3600,
-    ]);
+    expect(values?.slice(0, 2)).toEqual([7, 'ORCID']);
+    expect(values?.[2]).toEqual(expect.stringMatching(/^v1:[^:]+:[^:]*:[^:]*$/));
+    expect(values?.[3]).toEqual(expect.stringMatching(/^v1:[^:]+:[^:]*:[^:]*$/));
+    expect(decryptToken(values?.[2] as string)).toBe('access-token');
+    expect(decryptToken(values?.[3] as string)).toBe('refresh-token');
+    expect(values?.[4]).toBe(3600);
+  });
+
+  it('stores no refresh token when one is not provided', async () => {
+    const store = new ExternalOAuthConnection(config as never);
+    queryTable.mockResolvedValueOnce({ results: { affectedRows: 1 }, fields: [] });
+
+    await expect(store.create({
+      userId: 7,
+      externalServiceName: 'ORCID',
+      accessToken: 'access-token',
+      expiresIn: 3600,
+    })).resolves.toEqual({ success: true });
+
+    const values = queryTable.mock.calls[0]?.[2] as unknown[];
+    expect(decryptToken(values?.[2] as string)).toBe('access-token');
+    expect(values?.[3]).toBeUndefined();
   });
 
   it('returns an error when create cannot insert the row', async () => {
@@ -96,6 +131,45 @@ describe('ExternalOAuthConnection', () => {
     expect(config.logger.error).toHaveBeenCalled();
   });
 
+  it('returns an error when the create response has no results', async () => {
+    const store = new ExternalOAuthConnection(config as never);
+    queryTable.mockResolvedValueOnce({});
+
+    await expect(store.create({
+      userId: 7,
+      externalServiceName: 'ORCID',
+      accessToken: 'token',
+      expiresIn: 3600,
+    })).resolves.toMatchObject({
+      success: false,
+      errors: { general: expect.stringContaining('Something went wrong while connecting your account') },
+    });
+    expect(config.logger.error).toHaveBeenCalled();
+  });
+
+  it('validates every field in a database row', () => {
+    const store = new ExternalOAuthConnection(config as never);
+    const invalidRows: unknown[] = [
+      null,
+      'not-a-row',
+      { ...validRow, id: '11' },
+      { ...validRow, userId: '7' },
+      { ...validRow, externalServiceName: 1 },
+      { ...validRow, accessToken: null },
+      { ...validRow, refreshToken: 1 },
+      { ...validRow, expiresAt: 'not-a-date' },
+      { ...validRow, revokedAt: 'not-a-date' },
+      { ...validRow, created: 'not-a-date' },
+      { ...validRow, modified: 'not-a-date' },
+    ];
+
+    invalidRows.forEach((row) => {
+      expect(store.isExternalOAuthConnectionRow(row)).toBe(false);
+    });
+    expect(store.isExternalOAuthConnectionRow({ ...validRow, refreshToken: null })).toBe(true);
+    expect(store.isExternalOAuthConnectionRow({ ...validRow, revokedAt: new Date() })).toBe(true);
+  });
+
   it('finds rows by id and by user/service while filtering malformed rows', async () => {
     const store = new ExternalOAuthConnection(config as never);
 
@@ -109,6 +183,12 @@ describe('ExternalOAuthConnection', () => {
     await expect(store.findByUserIdAndServiceName(7, 'ORCID')).resolves.toEqual(validRow);
 
     queryTable.mockResolvedValueOnce({ results: [], fields: [] });
+    await expect(store.findByUserIdAndServiceName(7, 'ORCID')).resolves.toBeUndefined();
+
+    queryTable.mockResolvedValueOnce([validRow]);
+    await expect(store.findById(11)).resolves.toEqual(validRow);
+
+    queryTable.mockResolvedValueOnce({});
     await expect(store.findByUserIdAndServiceName(7, 'ORCID')).resolves.toBeUndefined();
   });
 
@@ -159,4 +239,3 @@ describe('ExternalOAuthConnection', () => {
     await expect(store.revoke(11)).resolves.toEqual({ success: true });
   });
 });
-

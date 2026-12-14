@@ -1,3 +1,4 @@
+import crypto, { type CipherGCM } from "node:crypto";
 import type {
   Config,
   dbQueryResponse,
@@ -5,7 +6,7 @@ import type {
   ExternalOAuthConnectionInput,
   ExternalOAuthConnectionRow,
 } from "../types.js";
-import { getPepperedValue, isNullableString } from "../utils.js";
+import { isNullableString } from "../utils.js";
 import { queryTable } from "@dmptool/utils";
 import type { ResultSetHeader } from "mysql2";
 
@@ -16,14 +17,63 @@ const table: string = process.env.DB_EXTERNAL_OAUTH_CONNECTIONS_TABLE || "extern
  */
 export const ExternalServiceNameMap = {
   ORCID: 'ORCID',
-}
+};
+
+type KeyVersion = 'v1'; // Add additional versions by appending them like: `| 'v2'`;
 
 /**
  * Represents an external OAuth connection for a user, including access and
  * refresh tokens, expiration, and revocation information.
  */
 export class ExternalOAuthConnection {
-  constructor(private readonly config: Config) {}
+  private secretsByVersion: Record<KeyVersion, string>;
+
+  constructor(private readonly config: Config) {
+    this.secretsByVersion = {
+      v1: this.config.currentExternalOAuthSecret,
+    };
+  }
+
+  /**
+   * The current key version used for encrypting and decrypting tokens. This is used to determine which
+   * secret to use from the SECRETS_BY_VERSION mapping.
+   * @private
+   */
+  private CURRENT_KEY_VERSION: KeyVersion = 'v1';
+
+  /**
+   * Derives a 32-byte encryption key from the provided secret using the scrypt key derivation function.
+   *
+   * @returns A Buffer containing the derived encryption key.
+   */
+  private deriveKey = (): Buffer => {
+    const secret: string = this.secretsByVersion[this.CURRENT_KEY_VERSION];
+    return crypto.scryptSync(secret, this.config.orcid.salt, 32);
+  };
+
+  /**
+   * Encrypts a token using AES-256-GCM with a derived key from the provided secret.
+   * The encrypted token is returned as a base64-encoded string containing the IV, authentication tag, and ciphertext.
+   *
+   * @param plaintext The plaintext token to encrypt.
+   * @returns The encrypted token as a base64-encoded string.
+   */
+  private encryptToken = (plaintext: string): string => {
+    const key: Buffer<ArrayBufferLike> = this.deriveKey();
+    // Post quantum safe encryption using AES-256-GCM with a random IV and authentication tag
+    const iv: Buffer = crypto.randomBytes(12);
+    const cipher: CipherGCM = crypto.createCipheriv("aes-256-gcm", key, iv);
+
+    const encrypted: Buffer<ArrayBuffer> = Buffer.concat([cipher.update(plaintext.trim(), "utf8"), cipher.final()]);
+    const authTag: Buffer = cipher.getAuthTag();
+
+    return [
+      this.CURRENT_KEY_VERSION,
+      iv.toString("base64"),
+      authTag.toString("base64"),
+      encrypted.toString("base64")
+    ].join(":");
+  };
 
   /**
    * Type guard to check if a database row conforms to the ExternalOauthConnectionRow interface.
@@ -74,9 +124,9 @@ export class ExternalOAuthConnection {
     }
 
     if (Object.keys(errors).length === 0) {
-      const encryptedAccessToken: string = getPepperedValue(this.config.orcid.pepperSecret, input.accessToken);
+      const encryptedAccessToken: string = this.encryptToken(input.accessToken);
       const encryptedRefreshToken: string | undefined = input.refreshToken
-        ? getPepperedValue(this.config.orcid.pepperSecret, input.refreshToken)
+        ? this.encryptToken(input.refreshToken)
         : undefined;
 
       const response: dbQueryResponse = await queryTable(
@@ -200,7 +250,10 @@ export class ExternalOAuthConnection {
    * @param serviceName the service name of the ExternalOAuthConnection to find
    * @returns A promise that resolves to the found ExternalOAuthConnectionRow or undefined if not found.
    */
-  async findByUserIdAndServiceName(userId: number, serviceName: string): Promise<ExternalOAuthConnectionRow | undefined> {
+  async findByUserIdAndServiceName(
+    userId: number,
+    serviceName: string,
+  ): Promise<ExternalOAuthConnectionRow | undefined> {
     const rows: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
       `SELECT * FROM ${table} WHERE userId = ? AND externalServiceName = ? AND revokedAt IS NULL OR revokedAt > NOW()`,

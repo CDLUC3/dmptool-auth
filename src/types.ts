@@ -62,6 +62,8 @@ export interface Config {
 
   ses: SesConnectionParams;
 
+  currentExternalOAuthSecret: string;
+
   orcid: OrcidConfig;
 }
 
@@ -323,7 +325,7 @@ export interface OrcidConfig {
   baseApiUrl: string;
   clientId: string;
   clientSecret: string;
-  pepperSecret: string;
+  salt: string;
 }
 
 // ORCID token information returned from the ORCID API.
