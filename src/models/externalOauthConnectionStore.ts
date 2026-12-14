@@ -15,7 +15,6 @@ const table: string = process.env.DB_EXTERNAL_OAUTH_CONNECTIONS_TABLE || "extern
  * List of valid/supported External service connections
  */
 export const ExternalServiceNameMap = {
-  orcid: 'ORCID',
   ORCID: 'ORCID',
 }
 
@@ -32,7 +31,6 @@ export class ExternalOAuthConnection {
    * @param row The database row to check.
    * @returns True if the row is a UserRow, false otherwise.
    */
-  // after
   isExternalOAuthConnectionRow = (row: unknown): row is ExternalOAuthConnectionRow => {
     if (!row || typeof row !== "object") return false;
     const record = row as Record<string, unknown>;

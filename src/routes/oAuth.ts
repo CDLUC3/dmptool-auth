@@ -18,7 +18,7 @@ import { signedInUser } from "./auth.js";
 import type { TokenService } from "../tokenService.js";
 import { nocache } from "./noCache.js";
 import { OrcidService } from "../orcid.js";
-import { ExternalOAuthConnection } from "../models/externalOauthConnectionStore.js";
+import { ExternalOAuthConnection, ExternalServiceNameMap } from "../models/externalOauthConnectionStore.js";
 
 /**
  * Sets up the OAuth routes for the Express application.
@@ -591,7 +591,7 @@ export const oAuthRoutes = (
           const externalOauthConnectionStore = new ExternalOAuthConnection(config);
           const connectionAttempt: ExternalOAuthConnectionAttempt = await externalOauthConnectionStore.create({
             userId: Number(details.id),
-            externalServiceName: "ORCID",
+            externalServiceName: ExternalServiceNameMap.ORCID,
             accessToken: orcidTokens.access_token,
             expiresIn: orcidTokens.expires_in,
             refreshToken: orcidTokens.refresh_token,
