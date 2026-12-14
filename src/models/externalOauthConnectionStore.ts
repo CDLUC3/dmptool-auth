@@ -74,9 +74,9 @@ export class ExternalOAuthConnection {
     }
 
     if (Object.keys(errors).length === 0) {
-      const encryptedAccessToken: string = getPepperedValue(this.config.pepperSecret, input.accessToken);
+      const encryptedAccessToken: string = getPepperedValue(this.config.orcid.pepperSecret, input.accessToken);
       const encryptedRefreshToken: string | undefined = input.refreshToken
-        ? getPepperedValue(this.config.pepperSecret, input.refreshToken)
+        ? getPepperedValue(this.config.orcid.pepperSecret, input.refreshToken)
         : undefined;
 
       const response: dbQueryResponse = await queryTable(

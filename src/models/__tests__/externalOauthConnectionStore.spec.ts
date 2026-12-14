@@ -7,12 +7,14 @@ const { ExternalOAuthConnection } = await import('../externalOauthConnectionStor
 
 const config = {
   database: {},
-  pepperSecret: 'test-pepper-secret',
+  orcid: {
+    pepperSecret: 'test-pepper-secret',
+  },
   logger: { error: jest.fn(), debug: jest.fn() },
 };
 
 const pepper = (value: string): string => crypto
-  .createHmac('sha256', config.pepperSecret)
+  .createHmac('sha256', config.orcid.pepperSecret)
   .update(value.trim())
   .digest('hex');
 

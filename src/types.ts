@@ -323,6 +323,7 @@ export interface OrcidConfig {
   baseApiUrl: string;
   clientId: string;
   clientSecret: string;
+  pepperSecret: string;
 }
 
 // ORCID token information returned from the ORCID API.

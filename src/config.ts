@@ -264,7 +264,8 @@ export const loadConfig = async (logger: Logger): Promise<Config> => {
       tokenUrl: process.env.ORCID_TOKEN_URL ?? 'https://sandbox.orcid.org/oauth/token',
       callbackUrl: process.env.ORCID_CALLBACK_URL ?? 'https://example.com/orcid/callback',
       clientId: process.env.ORCID_CLIENT_ID ?? 'DUMMY_CLIENT_ID',
-      clientSecret: process.env.ORCID_CLIENT_SECRET ?? 'DUMMY_CLIENT_SECRET'
+      clientSecret: process.env.ORCID_CLIENT_SECRET ?? 'DUMMY_CLIENT_SECRET',
+      pepperSecret: process.env.ORCID_PEPPER_SECRET ?? 'default-orcid-pepper-secret',
     }
   };
 };
