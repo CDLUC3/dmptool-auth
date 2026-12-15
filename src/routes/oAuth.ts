@@ -417,6 +417,7 @@ export const oAuthRoutes = (
 
         // Lookup the grants in the database using the provided userId
         const clientStore: OauthClientStore = new OauthClientStore();
+        config.logger.debug({ userId: userId }, "Fetching OIDC grants for user");
         const grants: OAuthGrant[] = await clientStore.findActiveGrantsByUserId(
           config,
           Array.isArray(userId) ? userId[0] : userId,

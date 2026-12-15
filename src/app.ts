@@ -63,6 +63,12 @@ export const createApp = (
   // Set up CSRF protection routes and middleware
   csrfRoutes(config, app, cache);
 
+  // Log the method and route for each incoming request for debugging purposes
+  app.use((req: Request, _res: Response, next: express.NextFunction): void => {
+    config.logger.debug(`Incoming request: ${req.method} ${req.originalUrl}`);
+    next();
+  });
+
   // Set up authentication routes and middleware for email+password management
   authRoutes(config, app, cache, emailer, tokens, keys, users);
 
