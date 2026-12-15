@@ -678,5 +678,18 @@ describe('SSO routes', () => {
       expect(cookie(failed, 'test_access')).toBeDefined();
       expect(addSsoEmail).toHaveBeenCalledTimes(2);
     });
+
+    it('still signs the user in when the identity provider asserts a malformed email', async () => {
+      const { app, users, addSsoEmail } = await linkedApp();
+      // Use the real method, which rejects the value before touching the database
+      addSsoEmail.mockRestore();
+      const realAddSsoEmail = jest.spyOn(users, 'addSsoEmail');
+
+      const result = await callback(app, 'not-an-email').expect(302);
+
+      await expect(realAddSsoEmail.mock.results[0]?.value).resolves.toBe('invalid');
+      expect(result.headers.location).toBe('/');
+      expect(cookie(result, 'test_access')).toBeDefined();
+    });
   });
 });

@@ -42,6 +42,9 @@ export type EmailConfirmationStatus = 'missing' | 'pending' | 'confirmed' | 'cla
 
 export type ConfirmEmailResult = 'confirmed' | 'notFound' | 'claimedByOther';
 
+// Adding an SSO-asserted email can also fail because the identity provider sent a value that is not an email address
+export type AddSsoEmailResult = ConfirmEmailResult | 'invalid';
+
 interface UserEmailRow {
   id: number;
   userId: number;
@@ -852,10 +855,15 @@ export class UserStore {
    *
    * @param userId the ID of the user who signed in with SSO
    * @param email the email address from the SSO assertion
-   * @returns whether the email is now confirmed for the user, or is owned by another account
+   * @returns whether the email is now confirmed for the user, is owned by another account, or is not a valid
+   * email address
    */
-  async addSsoEmail(userId: string, email: string): Promise<ConfirmEmailResult> {
-    const rows: UserEmailRow[] = await this.findUserEmailRows(email);
+  async addSsoEmail(userId: string, email: string): Promise<AddSsoEmailResult> {
+    // The identity provider's value is untrusted input, so apply the same rule as sign-up before any query
+    const normalized: string = normalizeEmail(email);
+    if (!emailPattern.test(normalized)) return 'invalid';
+
+    const rows: UserEmailRow[] = await this.findUserEmailRows(normalized);
     const own: UserEmailRow | undefined = rows.find((row): boolean => String(row.userId) === String(userId));
     if (own?.isConfirmed) return 'confirmed';
 
@@ -869,10 +877,10 @@ export class UserStore {
         { ...this.config.database, logger: this.config.logger },
         `INSERT INTO ${userEmailsTable} (userId, email, isPrimary, isConfirmed, createdById, modifiedById)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [userId, normalizeEmail(email), false, false, userId, userId],
+        [userId, normalized, false, false, userId, userId],
       );
     }
-    return this.confirmEmail(userId, email);
+    return this.confirmEmail(userId, normalized);
   }
 
   /**

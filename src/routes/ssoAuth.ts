@@ -1,7 +1,7 @@
 import type { Config, PublicUser, ShibbolethAssertion, SsoEntityRow, TokenClaims } from "../types.js";
 import type { Express, NextFunction, Request, Response } from "express";
 import { nocache } from "./noCache.js";
-import type { ConfirmEmailResult, UserStore } from "../models/userStore.js";
+import type { AddSsoEmailResult, UserStore } from "../models/userStore.js";
 import { normalizeEmail, safeReturnTo } from "../utils.js";
 import { timingSafeEqual } from "node:crypto";
 import type { AuthTokens, TokenService } from "../tokenService.js";
@@ -63,7 +63,7 @@ export const ssoAuth = (
    */
   const addAssertedEmail = async (userId: string, email: string): Promise<void> => {
     try {
-      const result: ConfirmEmailResult = await users.addSsoEmail(userId, email);
+      const result: AddSsoEmailResult = await users.addSsoEmail(userId, email);
       if (result !== "confirmed") {
         config.logger.warn({ userId, result }, "SSO Callback - unable to add the asserted email to the account");
       }

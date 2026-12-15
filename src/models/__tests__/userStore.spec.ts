@@ -688,6 +688,15 @@ describe('UserStore', () => {
         expect(queryTable.mock.calls.some(([, sql]) => sql.includes('INSERT'))).toBe(false);
       });
 
+      it.each(['', '   ', 'not-an-email', 'two@at@example.test', 'no-domain@', 'spaces in@example.test'])(
+        'rejects the invalid asserted email %p without querying the database',
+        async (email) => {
+          const repository = new UserStore(config as never);
+          await expect(repository.addSsoEmail('1', email)).resolves.toBe('invalid');
+          expect(queryTable).not.toHaveBeenCalled();
+        },
+      );
+
       it('changes nothing when the email is already confirmed or another account owns it', async () => {
         const repository = new UserStore(config as never);
 
