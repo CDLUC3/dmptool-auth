@@ -1,5 +1,9 @@
 # dmptool-auth CHANGELOG
 
+## Unreleased
+- Updated `/sso/callback` to only link an SSO identity to an account that belongs to the identity provider's affiliation. A signed-in user linking from another affiliation is redirected to `/account/connections?error=sso-affiliation-mismatch`; an email match from another affiliation returns a `409` instead of being auto-linked [#598]
+- Updated `/sso/callback` to add the email from the Shibboleth assertion to a user matched by their SSO identity as a confirmed, non-primary email, unless another account owns it. Added `addSsoEmail` to the `UserStore` [#598]
+
 ## v1.0.3
 - Added new endpoints to support management of OAuth clients: `GET /oauth-clients/:userId`, `POST /oauth-clients`, `PUT /oauth-clients/:clientId`, and `DELETE /oauth-clients/:clientId`. These endpoints allow for fetching, creating, updating, and deleting OAuth clients respectively.
 - Refactored `app.ts` to move routes into separate files for better organization and maintainability. 

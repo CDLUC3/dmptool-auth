@@ -37,7 +37,7 @@ describe('SSO routes', () => {
       password: 'Passw0rd!',
       givenName: 'Alice',
       surName: 'Example',
-      affiliationId: '',
+      affiliationId: 'https://ror.org/example',
       ssoId: 'alice@example.test',
       acceptedTerms: 'true',
     }).expect(201);
@@ -62,7 +62,7 @@ describe('SSO routes', () => {
         password: 'Passw0rd!',
         givenName: 'Alice',
         surName: 'Example',
-        affiliationId: '',
+        affiliationId: 'https://ror.org/example',
         ssoId: 'alice@example.test',
         acceptedTerms: 'true',
       }).expect(201);
@@ -97,7 +97,7 @@ describe('SSO routes', () => {
         password: 'Passw0rd!',
         givenName: 'Alice',
         surName: 'Example',
-        affiliationId: '',
+        affiliationId: 'https://ror.org/example',
         ssoId: 'alice@example.test',
         acceptedTerms: 'true',
       }).expect(201);
@@ -356,7 +356,7 @@ describe('SSO routes', () => {
         password: 'Passw0rd!',
         givenName: 'John',
         surName: 'Doe',
-        affiliationId: '',
+        affiliationId: 'https://ror.org/example',
         acceptedTerms: 'true',
       })
       .expect(201);
@@ -523,5 +523,147 @@ describe('SSO routes', () => {
       .expect(401, { success: false, message: 'Account is locked' });
 
     expect(linkSsoId).not.toHaveBeenCalled();
+  });
+
+  describe('affiliation checks when linking', () => {
+    const signUp = async (agent: ReturnType<typeof request.agent>, affiliationId: string): Promise<void> => {
+      const csrf = await agent.get('/csrf').expect(200);
+      await agent.post('/sign-up')
+        .set('X-CSRF-Token', csrf.headers['x-csrf-token'] as string)
+        .send({
+          email: 'jdoe@example.test',
+          password: 'Passw0rd!',
+          givenName: 'John',
+          surName: 'Doe',
+          affiliationId,
+          acceptedTerms: 'true',
+        })
+        .expect(201);
+    };
+
+    it('does not link an authenticated account from another affiliation and tells the user why', async () => {
+      const { app, users } = await buildApp();
+      const agent = request.agent(app);
+      await signUp(agent, 'https://ror.org/other');
+      const linkSsoId = jest.spyOn(users, 'linkSsoId');
+
+      const callback = await agent.get('/sso/callback')
+        .set(shibbolethProxyHeaders)
+        .set('x-shib-eppn', 'mock:john.doe@example.test')
+        .set('x-shib-mail', 'john.doe@example.test')
+        .set('x-shib-session-id', 'sso-session')
+        .set('x-shib-identity-provider', 'https://idp.example.test')
+        .expect(302);
+
+      expect(callback.headers.location).toBe('/account/connections?error=sso-affiliation-mismatch');
+      expect(linkSsoId).not.toHaveBeenCalled();
+      expect(cookie(callback, 'test_access')).toBeUndefined();
+      expect(database.findUserByEmail('jdoe@example.test')?.ssoId).toBeNull();
+    });
+
+    it('returns a conflict instead of auto-linking an email match from another affiliation', async () => {
+      const { app, users } = await buildApp();
+      await signUp(request.agent(app), 'https://ror.org/other');
+      const linkSsoId = jest.spyOn(users, 'linkSsoId');
+
+      const callback = await request(app).get('/sso/callback')
+        .set(shibbolethProxyHeaders)
+        .set('x-shib-eppn', 'mock:jdoe@example.test')
+        .set('x-shib-mail', 'jdoe@example.test')
+        .set('x-shib-session-id', 'sso-session')
+        .set('x-shib-identity-provider', 'https://idp.example.test')
+        .expect(409, {
+          success: false,
+          message: "Your account's affiliation does not match the organization you signed in with",
+        });
+
+      expect(linkSsoId).not.toHaveBeenCalled();
+      expect(cookie(callback, 'test_access')).toBeUndefined();
+    });
+
+    it('still signs in a user already linked by SSO identity after they change affiliation', async () => {
+      const { app, users } = await buildApp();
+      await signUp(request.agent(app), 'https://ror.org/example');
+      const callbackFor = () => request(app).get('/sso/callback')
+        .set(shibbolethProxyHeaders)
+        .set('x-shib-eppn', 'mock:jdoe@example.test')
+        .set('x-shib-mail', 'jdoe@example.test')
+        .set('x-shib-session-id', 'sso-session')
+        .set('x-shib-identity-provider', 'https://idp.example.test');
+      await callbackFor().expect(302);
+
+      jest.spyOn(users, 'findBySsoId').mockImplementationOnce(async (ssoId: string) => {
+        const user = await users.findByEmail('jdoe@example.test');
+        return user && ssoId ? { ...user, affiliationId: 'https://ror.org/other' } : undefined;
+      });
+      const callback = await callbackFor().expect(302);
+      expect(callback.headers.location).toBe('/');
+      expect(cookie(callback, 'test_access')).toBeDefined();
+    });
+  });
+
+  describe('adding the asserted email', () => {
+    // Create an account whose SSO identity is already linked. The mock database does not store the SSO ID,
+    // so the lookup by SSO identity is stubbed to return the account.
+    const linkedApp = async () => {
+      const built = await buildApp();
+      const csrf = await request(built.app).get('/csrf').expect(200);
+      await request(built.app).post('/sign-up')
+        .set('X-CSRF-Token', csrf.headers['x-csrf-token'] as string)
+        .send({
+          email: 'jdoe@example.test',
+          password: 'Passw0rd!',
+          givenName: 'John',
+          surName: 'Doe',
+          affiliationId: 'https://ror.org/example',
+          acceptedTerms: 'true',
+        })
+        .expect(201);
+      const linkedUser = await built.users.findById('1');
+      const findBySsoId = jest.spyOn(built.users, 'findBySsoId').mockResolvedValue(linkedUser);
+      const addSsoEmail = jest.spyOn(built.users, 'addSsoEmail').mockResolvedValue('confirmed');
+      return { ...built, addSsoEmail, findBySsoId };
+    };
+    const callback = (app: Parameters<typeof request>[0], email: string) => request(app).get('/sso/callback')
+      .set(shibbolethProxyHeaders)
+      .set('x-shib-eppn', 'mock:jdoe@example.test')
+      .set('x-shib-mail', email)
+      .set('x-shib-session-id', 'sso-session')
+      .set('x-shib-identity-provider', 'https://idp.example.test');
+
+    it('does not add the email when the user was matched by it or it is already their primary email', async () => {
+      const { app, addSsoEmail, findBySsoId } = await linkedApp();
+
+      // Matched by email: the SSO identity is not linked yet
+      findBySsoId.mockResolvedValueOnce(undefined);
+      await callback(app, 'jdoe@example.test').expect(302);
+      expect(addSsoEmail).not.toHaveBeenCalled();
+
+      await callback(app, ' JDoe@Example.test').expect(302);
+      expect(addSsoEmail).not.toHaveBeenCalled();
+    });
+
+    it('adds the asserted email to a user matched by their SSO identity', async () => {
+      const { app, addSsoEmail } = await linkedApp();
+
+      const result = await callback(app, 'John.Doe@Example.test').expect(302);
+
+      expect(addSsoEmail).toHaveBeenCalledWith('1', 'John.Doe@Example.test');
+      expect(result.headers.location).toBe('/');
+      expect(cookie(result, 'test_access')).toBeDefined();
+    });
+
+    it('still signs the user in when the email belongs to another account or cannot be added', async () => {
+      const { app, addSsoEmail } = await linkedApp();
+
+      addSsoEmail.mockResolvedValueOnce('claimedByOther');
+      const claimed = await callback(app, 'someone.else@example.test').expect(302);
+      expect(cookie(claimed, 'test_access')).toBeDefined();
+
+      addSsoEmail.mockRejectedValueOnce(new Error('database unavailable'));
+      const failed = await callback(app, 'someone.else@example.test').expect(302);
+      expect(cookie(failed, 'test_access')).toBeDefined();
+      expect(addSsoEmail).toHaveBeenCalledTimes(2);
+    });
   });
 });

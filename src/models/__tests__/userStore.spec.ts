@@ -643,5 +643,65 @@ describe('UserStore', () => {
       await expect(repository.confirmEmail('1', 'alias@example.test')).resolves.toBe('notFound');
       expect(queryTable).toHaveBeenCalledTimes(6);
     });
+
+    describe('addSsoEmail', () => {
+      const statements = () => queryTable.mock.calls.map(([, sql, values]) => [sql.replace(/\s+/g, ' ').trim(), values]);
+
+      it('adds a missing email as a non-primary address and confirms it', async () => {
+        const repository = new UserStore(config as never);
+        queryTable
+          .mockResolvedValueOnce(rows({ id: 11, userId: 2 })) // status: missing for user 1
+          .mockResolvedValueOnce(updated(1)) // insert
+          .mockResolvedValueOnce(rows({ id: 10, userId: 1 }, { id: 11, userId: 2 })) // confirmEmail lookup
+          .mockResolvedValueOnce(updated(1)) // confirm
+          .mockResolvedValueOnce(updated(0)) // claim template invitations
+          .mockResolvedValueOnce(updated(0)) // claim project invitations
+          .mockResolvedValueOnce(updated(1)); // delete other unconfirmed copies
+
+        await expect(repository.addSsoEmail('1', ' Alias@Example.TEST ')).resolves.toBe('confirmed');
+
+        const calls = statements();
+        expect(calls[1]).toEqual([
+          'INSERT INTO user_emails (userId, email, isPrimary, isConfirmed, createdById, modifiedById) VALUES (?, ?, ?, ?, ?, ?)',
+          ['1', 'alias@example.test', false, false, '1', '1'],
+        ]);
+        expect(calls[3]).toEqual([
+          'UPDATE user_emails SET isConfirmed = 1, modifiedById = ?, modified = CURRENT_TIMESTAMP WHERE id = ? AND userId = ?',
+          ['1', 10, '1'],
+        ]);
+        expect(calls[6]).toEqual([
+          'DELETE FROM user_emails WHERE id IN (?) AND isPrimary = 0 AND isConfirmed = 0',
+          [11],
+        ]);
+      });
+
+      it('confirms an email the user already added without adding it again', async () => {
+        const repository = new UserStore(config as never);
+        queryTable
+          .mockResolvedValueOnce(rows({ id: 10, userId: 1 })) // status: pending
+          .mockResolvedValueOnce(rows({ id: 10, userId: 1 })) // confirmEmail lookup
+          .mockResolvedValueOnce(updated(1))
+          .mockResolvedValueOnce(updated(0))
+          .mockResolvedValueOnce(updated(0));
+
+        await expect(repository.addSsoEmail('1', 'alias@example.test')).resolves.toBe('confirmed');
+        expect(queryTable.mock.calls.some(([, sql]) => sql.includes('INSERT'))).toBe(false);
+      });
+
+      it('changes nothing when the email is already confirmed or another account owns it', async () => {
+        const repository = new UserStore(config as never);
+
+        queryTable.mockResolvedValueOnce(rows({ id: 10, userId: 1, isConfirmed: 1 }));
+        await expect(repository.addSsoEmail('1', 'alias@example.test')).resolves.toBe('confirmed');
+
+        queryTable.mockResolvedValueOnce(rows({ id: 11, userId: 2, isPrimary: 1 }));
+        await expect(repository.addSsoEmail('1', 'alias@example.test')).resolves.toBe('claimedByOther');
+
+        queryTable.mockResolvedValueOnce(rows({ id: 10, userId: 1 }, { id: 11, userId: 2, isConfirmed: 1 }));
+        await expect(repository.addSsoEmail('1', 'alias@example.test')).resolves.toBe('claimedByOther');
+
+        expect(queryTable).toHaveBeenCalledTimes(3);
+      });
+    });
   });
 });
