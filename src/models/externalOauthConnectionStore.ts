@@ -92,7 +92,7 @@ export class ExternalOAuthConnection {
       typeof record.accessToken === "string" &&
       isNullableString(record.refreshToken) &&
       record.expiresAt instanceof Date &&
-      (record.revokedAt === undefined || record.revokedAt instanceof Date) &&
+      (record.revokedAt === undefined || record.revokedAt === null || record.revokedAt instanceof Date) &&
       record.created instanceof Date &&
       record.modified instanceof Date
     );
@@ -161,7 +161,7 @@ export class ExternalOAuthConnection {
     if (connection) {
       const response: dbQueryResponse = await queryTable(
         { ...this.config.database, logger: this.config.logger },
-        `UPDATE ${table} SET revokedAt = ?, modified = NOW() WHERE id = ?`,
+        `UPDATE ${table} SET revokedAt = NOW(), modified = NOW() WHERE id = ?`,
         [id],
       );
       if (!response.results || (response.results as ResultSetHeader).affectedRows === 0) {
@@ -205,7 +205,12 @@ export class ExternalOAuthConnection {
         `UPDATE ${table} 
                 SET accessToken = ?, refreshToken = ?, expiresAt = DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? SECOND), modified = NOW() 
                 WHERE id = ?`,
-        [accessToken, refreshToken || "NULL", expiresIn, id],
+        [
+          this.encryptToken(accessToken),
+          refreshToken ? this.encryptToken(refreshToken) : "NULL",
+          expiresIn,
+          id
+        ],
       );
       if (!response.results || (response.results as ResultSetHeader).affectedRows === 0) {
         this.config.logger.error({ id }, "Unable to update the external OAuth connection in database.");
@@ -232,7 +237,7 @@ export class ExternalOAuthConnection {
   async findById(id: number): Promise<ExternalOAuthConnectionRow | undefined> {
     const rows: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
-      `SELECT * FROM ${table} WHERE id = ? AND revokedAt IS NULL OR revokedAt > NOW()`,
+      `SELECT * FROM ${table} WHERE id = ? AND (revokedAt IS NULL OR revokedAt > NOW())`,
       [id],
     );
     const results: unknown[] = Array.isArray(rows) ? rows : Array.isArray(rows.results) ? rows.results : [];
@@ -256,7 +261,7 @@ export class ExternalOAuthConnection {
   ): Promise<ExternalOAuthConnectionRow | undefined> {
     const rows: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
-      `SELECT * FROM ${table} WHERE userId = ? AND externalServiceName = ? AND revokedAt IS NULL OR revokedAt > NOW()`,
+      `SELECT * FROM ${table} WHERE userId = ? AND externalServiceName = ? AND (revokedAt IS NULL OR revokedAt > NOW())`,
       [userId, serviceName],
     );
     const results: unknown[] = Array.isArray(rows) ? rows : Array.isArray(rows.results) ? rows.results : [];

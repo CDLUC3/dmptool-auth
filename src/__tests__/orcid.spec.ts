@@ -49,7 +49,7 @@ describe('OrcidService', () => {
       new Response(JSON.stringify({ ...tokens, name: 'Not retained' }), { status: 200 }),
     );
     const client = new OrcidService(config);
-    await expect(client.exchangeCode('auth-code')).resolves.toEqual(tokens);
+    await expect(client.exchangeCode('state', 'auth-code')).resolves.toEqual(tokens);
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toBe(config.tokenUrl);
     expect(options).toMatchObject({
@@ -62,9 +62,9 @@ describe('OrcidService', () => {
       client_secret: config.clientSecret,
       grant_type: 'authorization_code',
       code: 'auth-code',
-      redirect_uri: config.callbackUrl,
+      redirect_uri: `${config.callbackUrl}/state`,
     });
-    await expect(client.exchangeCode('')).rejects.toThrow('code is required');
+    await expect(client.exchangeCode('test-state', '')).rejects.toThrow('code is required');
   });
 
   it('exchanges refresh tokens without revoking the old token', async () => {
@@ -127,7 +127,7 @@ describe('OrcidService', () => {
       .mockRejectedValueOnce(new Error('sensitive network error'))
       .mockResolvedValueOnce(new Response('not json'));
     const client = new OrcidService(config);
-    await expect(client.exchangeCode('code')).rejects.toThrow('ORCID request could not be completed');
+    await expect(client.exchangeCode('test-state', 'code')).rejects.toThrow('ORCID request could not be completed');
     await expect(client.readRecord(orcid, 'token')).rejects.toThrow('ORCID returned invalid JSON');
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
@@ -142,6 +142,6 @@ describe('OrcidService', () => {
     { ...tokens, orcid: 'invalid' },
   ])('rejects invalid token responses', async (value) => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify(value)));
-    await expect(new OrcidService(config).exchangeCode('code')).rejects.toThrow('invalid token response');
+    await expect(new OrcidService(config).exchangeCode('test-state', 'code')).rejects.toThrow('invalid token response');
   });
 });

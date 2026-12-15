@@ -54,16 +54,18 @@ export class OrcidService {
   /**
    * Exchange the single-use authorization code after validating callback state.
    *
+   * @param state - A unique string to bind the authorization request to the user's session.
    * @param code - The authorization code to exchange.
    * @returns A promise that resolves to the ORCID tokens.
    * @throws {OrcidApiError} If the request fails or the response is invalid.
    */
-  async exchangeCode(code: string): Promise<OrcidTokens> {
+  async exchangeCode(state: string, code: string): Promise<OrcidTokens> {
+    if (!state) throw new OrcidApiError("ORCID authorization state is required");
     if (!code) throw new OrcidApiError("ORCID authorization code is required");
     return this.requestTokens({
       grant_type: "authorization_code",
       code,
-      redirect_uri: this.config.callbackUrl,
+      redirect_uri: `${this.config.callbackUrl}/${state}`,
     });
   }
 

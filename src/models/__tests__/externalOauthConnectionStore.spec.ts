@@ -213,7 +213,12 @@ describe('ExternalOAuthConnection', () => {
       .mockResolvedValueOnce({ results: [validRow], fields: [] })
       .mockResolvedValueOnce({ results: { affectedRows: 1 }, fields: [] });
     await expect(store.update(11, 'new-access', 7200)).resolves.toEqual({ success: true });
-    expect(queryTable.mock.calls.at(-1)?.[2]).toEqual(['new-access', 'NULL', 7200, 11]);
+    expect(queryTable.mock.calls.at(-1)?.[2]).toEqual([
+      expect.stringMatching(/^v1:[^:]+:[^:]*:[^:]*$/),
+      "NULL",
+      7200,
+      11,
+    ]);
   });
 
   it('revokes existing connections and handles missing/failed revocations', async () => {

@@ -553,7 +553,7 @@ export const oAuthRoutes = (
       // Exchange the auth code for tokens and fetch the user's ORCID record
       const orcid = new OrcidService(config.orcid);
       try {
-        let orcidTokens: OrcidTokens = await orcid.exchangeCode(code as string);
+        let orcidTokens: OrcidTokens = await orcid.exchangeCode(details.jti, code as string);
 
         if (!orcidTokens || !orcidTokens.orcid || !orcidTokens.access_token) {
           config.logger.debug({ jti }, "ORCID callback - failed to exchange code for tokens");
