@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { queryTable } from '@dmptool/utils';
 import type { Config, dbQueryResponse, PublicUser, SsoEntityRow, User, UserRow } from '../types.js';
-import { normalizeEmail } from '../utils.js';
+import { isNullableString, normalizeEmail } from "../utils.js";
 
 const passwordSpecialCharacters = /[`!@#$%^&*_+\-=?~\s]/;
 const disallowedPasswordCharacters = /[(){}[\]|\\:;"'<>,./]/;
@@ -122,15 +122,6 @@ const isValidPassword = (password: string): boolean =>
   && !disallowedPasswordCharacters.test(password);
 
 /**
- * Type guard to check if a value is either a string or null.
- *
- * @param value The value to check.
- * @returns True if the value is a string or null, false otherwise.
- */
-const isNullableString = (value: unknown): value is string | null =>
-  typeof value === 'string' || value === null;
-
-/**
  * Type guard to check if a database row conforms to the UserRow interface.
  *
  * @param row The database row to check.
@@ -166,7 +157,7 @@ const calculateRemainingSignInAttempts = (
  * Manages DMPTool user accounts stored in the `users` and `userEmails` tables.
  */
 export class UserStore {
-  constructor(private readonly config: Config) { }
+  constructor(private readonly config: Config) {}
 
   /**
    * Gets a peppered version of the password using the configured pepper secret.
@@ -175,10 +166,7 @@ export class UserStore {
    * @returns The peppered password string.
    */
   private getPepperedPassword(password: string): string {
-    return crypto
-      .createHmac('sha256', this.config.pepperSecret)
-      .update(password.trim())
-      .digest('hex');
+    return crypto.createHmac("sha256", this.config.pepperSecret).update(password.trim()).digest("hex");
   }
 
   /**
@@ -208,13 +196,13 @@ export class UserStore {
    */
   generateRandomPassword(length: number): string {
     if (!Number.isInteger(length) || length < 8) {
-      throw new RangeError('Password length must be an integer of at least 8 characters');
+      throw new RangeError("Password length must be an integer of at least 8 characters");
     }
 
-    const uppercaseCharacters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    const lowercaseCharacters = 'abcdefghijklmnopqrstuvwxyz';
-    const digitCharacters = '0123456789';
-    const specialCharacters = '!@#$%^&*_+-=?~';
+    const uppercaseCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const lowercaseCharacters = "abcdefghijklmnopqrstuvwxyz";
+    const digitCharacters = "0123456789";
+    const specialCharacters = "!@#$%^&*_+-=?~";
     const allCharacters = uppercaseCharacters + lowercaseCharacters + digitCharacters + specialCharacters;
     const passwordCharacters = [
       uppercaseCharacters[crypto.randomInt(uppercaseCharacters.length)],
@@ -232,7 +220,7 @@ export class UserStore {
       ];
     }
 
-    return passwordCharacters.join('');
+    return passwordCharacters.join("");
   }
 
   /**
@@ -244,7 +232,7 @@ export class UserStore {
    * undefined if the creation fails.
    */
   async create(
-    input: Omit<User, 'id' | 'passwordHash' | 'tokenVersion'> & {
+    input: Omit<User, "id" | "passwordHash" | "tokenVersion"> & {
       password: string;
       claimOpenInvitations?: boolean;
       otherAffiliationName?: string;
@@ -254,24 +242,23 @@ export class UserStore {
 
     // Normalize and validate the email and password
     const email: string = normalizeEmail(input.email);
-    if (!emailPattern.test(email)) errors['email'] = 'Invalid email format';
-    if (!isValidPassword(input.password)) errors['password'] = 'Invalid password format';
-    if (!input.acceptedTerms) errors['acceptedTerms'] = 'Terms must be accepted';
+    if (!emailPattern.test(email)) errors["email"] = "Invalid email format";
+    if (!isValidPassword(input.password)) errors["password"] = "Invalid password format";
+    if (!input.acceptedTerms) errors["acceptedTerms"] = "Terms must be accepted";
 
     // The "other" placeholder is not a real affiliation, so it must be accompanied by a name
     const otherAffiliationName: string | undefined = input.otherAffiliationName?.trim() || undefined;
     const rawAffiliationId: string | undefined = input.affiliationId?.trim();
-    const affiliationId: string | null = rawAffiliationId && rawAffiliationId.toLowerCase() !== OTHER_AFFILIATION_ID
-      ? rawAffiliationId
-      : null;
+    const affiliationId: string | null =
+      rawAffiliationId && rawAffiliationId.toLowerCase() !== OTHER_AFFILIATION_ID ? rawAffiliationId : null;
     if (!affiliationId && rawAffiliationId?.toLowerCase() === OTHER_AFFILIATION_ID && !otherAffiliationName) {
-      errors['otherAffiliationName'] = 'Please enter the name of your institution';
+      errors["otherAffiliationName"] = "Please enter the name of your institution";
     }
     if (Object.keys(errors).length > 0) return { signupFailed: true, errors } as SignupAttempt;
 
     // Make sure the email is not already in use
     const existing: User | undefined = await this.findByEmail(email);
-    if (existing) errors['general'] = 'A user with this email already exists';
+    if (existing) errors["general"] = "A user with this email already exists";
 
     // Hash the password using bcrypt
     const passwordHash: string = await this.hashPassword(input.password);
@@ -292,25 +279,25 @@ export class UserStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         passwordHash,
-        'RESEARCHER',  // New users are always created with the RESEARCHER role
+        "RESEARCHER", // New users are always created with the RESEARCHER role
         this.capitalize(input.givenName),
         this.capitalize(input.surName),
         affiliationId,
-        true,   // They wouldn't have been able to create an account without accepting the terms
-        input.languageId?.trim() || 'en-US',
+        true, // They wouldn't have been able to create an account without accepting the terms
+        input.languageId?.trim() || "en-US",
         encryptedSsoId,
       ],
     );
     if (!response.results || (response.results as ResultSetHeader).affectedRows === 0) {
-      this.config.logger.error({ input }, 'Unable to create new user in the database');
-      errors['general'] = 'Something went wrong while creating your account. Please try again later.';
+      this.config.logger.error({ input }, "Unable to create new user in the database");
+      errors["general"] = "Something went wrong while creating your account. Please try again later.";
       return { signupFailed: true, errors } as SignupAttempt;
     }
 
     const userId: number | undefined = (response.results as ResultSetHeader).insertId;
     if (!userId) {
-      this.config.logger.error({ input }, 'No id was assigned to new user in the database');
-      errors['general'] = 'Unable to create your account. Please try again later.';
+      this.config.logger.error({ input }, "No id was assigned to new user in the database");
+      errors["general"] = "Unable to create your account. Please try again later.";
       return { signupFailed: true, errors } as SignupAttempt;
     }
 
@@ -320,7 +307,7 @@ export class UserStore {
       `UPDATE ${usersTable} 
       SET createdById = ?, modifiedById = ?, last_sign_in_via = ?, last_sign_in = CURRENT_TIMESTAMP
       WHERE id = ?`,
-      [userId, userId, input.ssoId ? 'SSO' : 'PASSWORD', userId],
+      [userId, userId, input.ssoId ? "SSO" : "PASSWORD", userId],
     );
 
     // If the user entered an affiliation that is not in the list, find or create it and attach it.
@@ -337,7 +324,7 @@ export class UserStore {
           [otherAffiliationId, userId],
         );
       } else {
-        this.config.logger.error({ otherAffiliationName, userId }, 'Unable to create the affiliation for the new user');
+        this.config.logger.error({ otherAffiliationName, userId }, "Unable to create the affiliation for the new user");
       }
     }
 
@@ -356,8 +343,8 @@ export class UserStore {
 
     const user: PublicUser | undefined = await this.findById(String(userId));
     if (!user) {
-      this.config.logger.error({ input, userId: userId }, 'Unable to retrieve newly created user from the database');
-      errors['general'] = 'Unable to create your account at this time. Please try again later.';
+      this.config.logger.error({ input, userId: userId }, "Unable to retrieve newly created user from the database");
+      errors["general"] = "Unable to create your account at this time. Please try again later.";
       return { signupFailed: true, errors } as SignupAttempt;
     }
 
@@ -374,10 +361,7 @@ export class UserStore {
    * @param password The password of the user to authenticate.
    * @returns A Promise that resolves to the public user object or an authentication failure result.
    */
-  async authenticate(
-    email: string,
-    password?: string
-  ): Promise<AuthenticationAttempt> {
+  async authenticate(email: string, password?: string): Promise<AuthenticationAttempt> {
     // Normalize and validate the email and password
     if (!emailPattern.test(normalizeEmail(email)) || !password) {
       return { authenticationFailed: true } as AuthenticationAttempt;
@@ -401,8 +385,11 @@ export class UserStore {
          WHERE id = ? AND active = 1 AND locked = 0 AND failed_sign_in_attempts < ?`,
         [user.id, lockThreshold],
       );
-      const incremented = Boolean(increment.results && !Array.isArray(increment.results)
-        && (increment.results as ResultSetHeader).affectedRows > 0);
+      const incremented = Boolean(
+        increment.results &&
+        !Array.isArray(increment.results) &&
+        (increment.results as ResultSetHeader).affectedRows > 0,
+      );
 
       let wasJustLocked = false;
       if (!incremented) {
@@ -413,8 +400,9 @@ export class UserStore {
            WHERE id = ? AND active = 1 AND locked = 0 AND failed_sign_in_attempts >= ?`,
           [user.id, lockThreshold],
         );
-        wasJustLocked = Boolean(lock.results && !Array.isArray(lock.results)
-          && (lock.results as ResultSetHeader).affectedRows > 0);
+        wasJustLocked = Boolean(
+          lock.results && !Array.isArray(lock.results) && (lock.results as ResultSetHeader).affectedRows > 0,
+        );
       }
 
       const currentUser = await this.findByEmail(email);
@@ -432,7 +420,7 @@ export class UserStore {
       `UPDATE ${usersTable}
        SET failed_sign_in_attempts = 0, last_sign_in = CURRENT_TIMESTAMP, last_sign_in_via = ?
        WHERE id = ?`,
-      ['PASSWORD', user.id],
+      ["PASSWORD", user.id],
     );
     return {
       ...publicUser(user),
@@ -449,7 +437,7 @@ export class UserStore {
    * @returns A Promise that resolves to true if the password was successfully reset, or false otherwise.
    */
   async resetPassword(id: string, password: string): Promise<boolean> {
-    if (!isValidPassword(password)) throw new Error('Invalid password format');
+    if (!isValidPassword(password)) throw new Error("Invalid password format");
 
     const passwordHash: string = await this.hashPassword(password);
     const response: dbQueryResponse = await queryTable(
@@ -458,8 +446,9 @@ export class UserStore {
         WHERE id = ? AND active = 1 AND locked = 0`,
       [passwordHash, id],
     );
-    return Boolean(response.results && !Array.isArray(response.results)
-      && (response.results as ResultSetHeader).affectedRows > 0);
+    return Boolean(
+      response.results && !Array.isArray(response.results) && (response.results as ResultSetHeader).affectedRows > 0,
+    );
   }
 
   /**
@@ -471,7 +460,7 @@ export class UserStore {
    * @returns Whether the current password was valid and the update succeeded.
    */
   async changePassword(id: string, currentPassword: string, newPassword: string): Promise<boolean> {
-    if (!isValidPassword(newPassword)) throw new Error('Invalid password format');
+    if (!isValidPassword(newPassword)) throw new Error("Invalid password format");
 
     const pepperedPassword: string = this.getPepperedPassword(currentPassword);
     const user: User | undefined = await this.findRaw(
@@ -497,7 +486,7 @@ export class UserStore {
       `UPDATE ${usersTable} SET failed_sign_in_attempts = 0, last_sign_in = CURRENT_TIMESTAMP,
            last_sign_in_via = ?
          WHERE id = ?`,
-      ['SSO', userId],
+      ["SSO", userId],
     );
   }
 
@@ -516,9 +505,30 @@ export class UserStore {
       `UPDATE ${usersTable} SET ssoId = ? WHERE id = ? AND active = 1 AND (ssoId IS NULL OR ssoId = '')`,
       [encryptedSsoId, userId],
     );
-    if (!response.results || Array.isArray(response.results) || (response.results as ResultSetHeader).affectedRows === 0) {
+    if (
+      !response.results ||
+      Array.isArray(response.results) ||
+      (response.results as ResultSetHeader).affectedRows === 0
+    ) {
       throw new Error(`Unable to link SSO identity for user ${userId}`);
     }
+  }
+
+  /**
+   * Sets the ORCID for a user in the database.
+   *
+   * @param userId The ID of the user to update.
+   * @param orcid The ORCID to set for the user.
+   * @returns true if the update was successful, false otherwise.
+   * @throws Will throw an error if the update fails or if no rows are affected.
+   */
+  async setOrcid(userId: string, orcid: string): Promise<boolean> {
+    const response: dbQueryResponse = await queryTable(
+      { ...this.config.database, logger: this.config.logger },
+      `UPDATE ${usersTable} SET orcid = ? WHERE id = ? AND active = 1`,
+      [orcid, userId],
+    );
+    return Boolean(response.results && (response.results as ResultSetHeader).affectedRows > 0);
   }
 
   /**
@@ -592,12 +602,10 @@ export class UserStore {
    * @param email The email address to check for an associated affiliation.
    * @returns A Promise that resolves to the affiliation and display name if found, otherwise undefined.
    */
-  async findAffiliationByEmail(
-    email: string,
-  ): Promise<SsoEntityRow | undefined> {
+  async findAffiliationByEmail(email: string): Promise<SsoEntityRow | undefined> {
     if (!emailPattern.test(email)) return undefined;
 
-    const emailParts: string[] = email.trim().split('@');
+    const emailParts: string[] = email.trim().split("@");
     if (emailParts.length <= 1) return undefined;
 
     const domain: string = emailParts[emailParts.length - 1]?.trim()?.toLowerCase();
@@ -624,10 +632,7 @@ export class UserStore {
    * @param userId The id of the user creating the affiliation (used for createdById/modifiedById).
    * @returns A Promise that resolves to the affiliation URI, or undefined if it could not be created.
    */
-  async findOrCreateAffiliationByName(
-    name: string,
-    userId: number,
-  ): Promise<string | undefined> {
+  async findOrCreateAffiliationByName(name: string, userId: number): Promise<string | undefined> {
     const displayName: string = name.trim();
     if (!displayName) return undefined;
 
@@ -639,9 +644,7 @@ export class UserStore {
          WHERE TRIM(LOWER(name)) = ? OR TRIM(LOWER(displayName)) = ? LIMIT 1`,
         [displayName.toLowerCase(), displayName.toLowerCase()],
       );
-      const row = Array.isArray(existing.results)
-        ? existing.results[0] as { uri?: string } | undefined
-        : undefined;
+      const row = Array.isArray(existing.results) ? (existing.results[0] as { uri?: string } | undefined) : undefined;
       return row?.uri || undefined;
     };
 
@@ -649,12 +652,16 @@ export class UserStore {
     if (existingUri) return existingUri;
 
     // Build the abbreviation the same way the Apollo server does
-    const words: string[] = displayName.split(' ').filter((word) => word.length > 0);
-    const displayAbbreviation: string = words.length > 1
-      ? words.slice(0, 4).map((word) => word[0].toUpperCase()).join('')
-      : displayName.replace(' ', '').slice(0, 4).toUpperCase();
+    const words: string[] = displayName.split(" ").filter((word) => word.length > 0);
+    const displayAbbreviation: string =
+      words.length > 1
+        ? words
+            .slice(0, 4)
+            .map((word) => word[0].toUpperCase())
+            .join("")
+        : displayName.replace(" ", "").slice(0, 4).toUpperCase();
 
-    const uri = `${DEFAULT_DMPTOOL_AFFILIATION_URL}${crypto.randomBytes(3).toString('hex')}`;
+    const uri = `${DEFAULT_DMPTOOL_AFFILIATION_URL}${crypto.randomBytes(3).toString("hex")}`;
     try {
       const response: dbQueryResponse = await queryTable(
         dbConfig,
@@ -667,8 +674,8 @@ export class UserStore {
           displayName,
           displayName,
           displayAbbreviation,
-          [displayName, displayAbbreviation].join(' | ').substring(0, 249),
-          JSON.stringify(['OTHER']),
+          [displayName, displayAbbreviation].join(" | ").substring(0, 249),
+          JSON.stringify(["OTHER"]),
           JSON.stringify([]),
           JSON.stringify([]),
           JSON.stringify([]),
@@ -679,7 +686,7 @@ export class UserStore {
       if (response.results && (response.results as ResultSetHeader).affectedRows > 0) return uri;
     } catch (error) {
       // Most likely a race where another signup created the same displayName (it has a unique index)
-      this.config.logger.error({ error, displayName }, 'Unable to insert new affiliation');
+      this.config.logger.error({ error, displayName }, "Unable to insert new affiliation");
     }
 
     return await findByName();
@@ -691,9 +698,7 @@ export class UserStore {
    * @param uri The the affiliation URI to check for an associated SSO entity ID.
    * @returns A Promise that resolves to the SSO entity ID and display name if found, otherwise undefined.
    */
-  async findSsoEntityIdByURI(
-    uri: string,
-  ): Promise<SsoEntityRow | undefined> {
+  async findSsoEntityIdByURI(uri: string): Promise<SsoEntityRow | undefined> {
     const ssoEntityRows: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
       `SELECT a.uri as affiliationId, a.displayName, a.ssoEntityId
@@ -712,9 +717,7 @@ export class UserStore {
    * @param entityId The SSO entity ID to check for an associated Affiliation.
    * @returns A Promise that resolves to the SSO entity ID and display name if found, otherwise undefined.
    */
-  async findSsoEntityIdById(
-    entityId: string,
-  ): Promise<SsoEntityRow | undefined> {
+  async findSsoEntityIdById(entityId: string): Promise<SsoEntityRow | undefined> {
     const ssoEntityRows: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
       `SELECT a.uri as affiliationId, a.displayName, a.ssoEntityId
@@ -738,7 +741,7 @@ export class UserStore {
     const rows: dbQueryResponse = await queryTable(
       { ...this.config.database, logger: this.config.logger },
       sql,
-      values
+      values,
     );
     const results: unknown[] = Array.isArray(rows) ? rows : Array.isArray(rows.results) ? rows.results : [];
     if (results[0]) {
@@ -789,12 +792,13 @@ export class UserStore {
   async emailConfirmationStatus(userId: string, email: string): Promise<EmailConfirmationStatus> {
     const rows: UserEmailRow[] = await this.findUserEmailRows(email);
     const own: UserEmailRow | undefined = rows.find((row): boolean => String(row.userId) === String(userId));
-    if (!own) return 'missing';
-    if (own.isConfirmed) return 'confirmed';
+    if (!own) return "missing";
+    if (own.isConfirmed) return "confirmed";
 
-    const claimed: boolean = rows.some((row): boolean => String(row.userId) !== String(userId)
-      && (Boolean(row.isPrimary) || Boolean(row.isConfirmed)));
-    return claimed ? 'claimedByOther' : 'pending';
+    const claimed: boolean = rows.some(
+      (row): boolean => String(row.userId) !== String(userId) && (Boolean(row.isPrimary) || Boolean(row.isConfirmed)),
+    );
+    return claimed ? "claimedByOther" : "pending";
   }
 
   /**
@@ -810,12 +814,12 @@ export class UserStore {
     const rows: UserEmailRow[] = await this.findUserEmailRows(email); // filters by email address, regardless of userId
     // Find the record that belongs to the user confirming the email address
     const own: UserEmailRow | undefined = rows.find((row): boolean => String(row.userId) === String(userId));
-    if (!own) return 'notFound';
+    if (!own) return "notFound";
 
     // Same email address that belongs to different users
     const others: UserEmailRow[] = rows.filter((row): boolean => String(row.userId) !== String(userId));
     if (others.some((row): boolean => Boolean(row.isPrimary) || Boolean(row.isConfirmed))) {
-      return 'claimedByOther';
+      return "claimedByOther";
     }
 
     const response: dbQueryResponse = await queryTable(
@@ -824,8 +828,12 @@ export class UserStore {
        WHERE id = ? AND userId = ?`,
       [userId, own.id, userId],
     );
-    if (!response.results || Array.isArray(response.results) || (response.results as ResultSetHeader).affectedRows === 0) {
-      return 'notFound';
+    if (
+      !response.results ||
+      Array.isArray(response.results) ||
+      (response.results as ResultSetHeader).affectedRows === 0
+    ) {
+      return "notFound";
     }
 
     await this.claimOpenTemplateCollaborations(own.email, Number(userId));
@@ -837,12 +845,12 @@ export class UserStore {
       const ids: number[] = others.map((row): number => row.id);
       await queryTable(
         { ...this.config.database, logger: this.config.logger },
-        `DELETE FROM ${userEmailsTable} WHERE id IN (${ids.map((): string => '?').join(', ')})
+        `DELETE FROM ${userEmailsTable} WHERE id IN (${ids.map((): string => "?").join(", ")})
          AND isPrimary = 0 AND isConfirmed = 0`,
         ids,
       );
     }
-    return 'confirmed';
+    return "confirmed";
   }
 
   /**
@@ -870,7 +878,7 @@ export class UserStore {
    * @private
    */
   private capitalize(str: string): string {
-    if (!str) return '';
+    if (!str) return "";
     return str.charAt(0).toUpperCase() + str.slice(1);
   }
 }
