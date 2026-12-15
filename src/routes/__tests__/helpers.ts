@@ -124,6 +124,12 @@ export const buildApp = async (env = 'test') => {
     displayName: 'Example University',
     ssoEntityId: 'https://idp.example.test',
   });
+  // The account's own affiliation: only https://ror.org/example is configured with the test identity provider
+  jest.spyOn(users, 'findSsoEntityIdByURI').mockImplementation(async (uri: string) => (
+    uri === 'https://ror.org/example'
+      ? { affiliationId: uri, displayName: 'Example University', ssoEntityId: 'https://idp.example.test' }
+      : undefined
+  ));
   const provider = createProvider(config, cache, users, keys);
   const tokens = new TokenService(
     cache,

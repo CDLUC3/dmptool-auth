@@ -1,7 +1,7 @@
 # dmptool-auth CHANGELOG
 
 ## Unreleased
-- Updated `/sso/callback` to only link an SSO identity to an account that belongs to the identity provider's affiliation. A signed-in user linking from another affiliation is redirected to `/account/connections?error=sso-affiliation-mismatch`; an email match from another affiliation returns a `409` instead of being auto-linked [#598]
+- Updated `/sso/callback` to only link an SSO identity to an account whose affiliation is configured with the asserting identity provider (several affiliations may share one). A signed-in user linking from another affiliation is redirected to `/account/connections?error=sso-affiliation-mismatch`; an email match from another affiliation returns a `409` instead of being auto-linked [#598]
 - Updated `/sso/callback` to add the email from the Shibboleth assertion to a user matched by their SSO identity as a confirmed, non-primary email, unless it is not a valid email address, another account owns it, or the identity provider is not the one for the account's affiliation. Added `addSsoEmail` to the `UserStore` [#598]
 
 ## v1.0.3

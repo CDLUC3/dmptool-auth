@@ -581,6 +581,87 @@ describe('SSO routes', () => {
       expect(cookie(callback, 'test_access')).toBeUndefined();
     });
 
+    describe('when several affiliations share the identity provider', () => {
+      // The lookup by entity ID returns a sibling affiliation, not the account's own one
+      const withSharedIdentityProvider = async () => {
+        const built = await buildApp();
+        jest.spyOn(built.users, 'findSsoEntityIdById').mockResolvedValue({
+          affiliationId: 'https://ror.org/sibling',
+          displayName: 'Sibling Campus',
+          ssoEntityId: 'https://idp.example.test',
+        });
+        return built;
+      };
+
+      it('auto-links an email match from any affiliation that uses the identity provider', async () => {
+        const { app, users } = await withSharedIdentityProvider();
+        await signUp(request.agent(app), 'https://ror.org/example');
+        const linkSsoId = jest.spyOn(users, 'linkSsoId');
+
+        const callback = await request(app).get('/sso/callback')
+          .set(shibbolethProxyHeaders)
+          .set('x-shib-eppn', 'mock:jdoe@example.test')
+          .set('x-shib-mail', 'jdoe@example.test')
+          .set('x-shib-session-id', 'sso-session')
+          .set('x-shib-identity-provider', 'https://idp.example.test')
+          .expect(302);
+
+        expect(callback.headers.location).toBe('/');
+        expect(linkSsoId).toHaveBeenCalledWith('1', 'mock:jdoe@example.test');
+      });
+
+      it('links a signed-in account from any affiliation that uses the identity provider', async () => {
+        const { app, users } = await withSharedIdentityProvider();
+        const agent = request.agent(app);
+        await signUp(agent, 'https://ror.org/example');
+        const linkSsoId = jest.spyOn(users, 'linkSsoId');
+
+        const callback = await agent.get('/sso/callback')
+          .set(shibbolethProxyHeaders)
+          .set('x-shib-eppn', 'mock:john.doe@example.test')
+          .set('x-shib-mail', 'john.doe@example.test')
+          .set('x-shib-session-id', 'sso-session')
+          .set('x-shib-identity-provider', 'https://idp.example.test')
+          .expect(302);
+
+        expect(callback.headers.location).toBe('/account/connections?linked=true');
+        expect(linkSsoId).toHaveBeenCalledWith('1', 'mock:john.doe@example.test');
+      });
+
+      it('adds the asserted email for an account from any affiliation that uses the identity provider', async () => {
+        const { app, users } = await withSharedIdentityProvider();
+        await signUp(request.agent(app), 'https://ror.org/example');
+        jest.spyOn(users, 'findBySsoId').mockResolvedValue(await users.findById('1'));
+        const addSsoEmail = jest.spyOn(users, 'addSsoEmail').mockResolvedValue('confirmed');
+
+        await request(app).get('/sso/callback')
+          .set(shibbolethProxyHeaders)
+          .set('x-shib-eppn', 'mock:jdoe@example.test')
+          .set('x-shib-mail', 'john.doe@example.test')
+          .set('x-shib-session-id', 'sso-session')
+          .set('x-shib-identity-provider', 'https://idp.example.test')
+          .expect(302);
+
+        expect(addSsoEmail).toHaveBeenCalledWith('1', 'john.doe@example.test');
+      });
+    });
+
+    it('does not link an account without an affiliation', async () => {
+      const { app, users } = await buildApp();
+      await signUp(request.agent(app), '');
+      const linkSsoId = jest.spyOn(users, 'linkSsoId');
+
+      await request(app).get('/sso/callback')
+        .set(shibbolethProxyHeaders)
+        .set('x-shib-eppn', 'mock:jdoe@example.test')
+        .set('x-shib-mail', 'jdoe@example.test')
+        .set('x-shib-session-id', 'sso-session')
+        .set('x-shib-identity-provider', 'https://idp.example.test')
+        .expect(409);
+
+      expect(linkSsoId).not.toHaveBeenCalled();
+    });
+
     it('still signs in a user already linked by SSO identity after they change affiliation', async () => {
       const { app, users } = await buildApp();
       await signUp(request.agent(app), 'https://ror.org/example');

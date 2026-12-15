@@ -73,6 +73,24 @@ export const ssoAuth = (
   };
 
   /**
+   * Check whether the account's affiliation uses the identity provider that sent the assertion. This starts
+   * from the account's own affiliation, because several affiliations can share one identity provider, so the
+   * provider alone does not identify a single affiliation.
+   *
+   * @param affiliationId The URI of the account's affiliation
+   * @param entityId The entity ID of the identity provider from the Shibboleth assertion
+   * @returns True if the account's affiliation is configured with the identity provider, false otherwise
+   */
+  const affiliationUsesIdentityProvider = async (
+    affiliationId: string | null | undefined,
+    entityId: string,
+  ): Promise<boolean> => {
+    if (!affiliationId) return false;
+    const affiliation: SsoEntityRow | undefined = await users.findSsoEntityIdByURI(affiliationId);
+    return affiliation?.ssoEntityId === entityId;
+  };
+
+  /**
    * Check if an email address is associated with an affiliation and if it supports SSO
    *
    * @route GET /sso-check
@@ -235,7 +253,7 @@ export const ssoAuth = (
           // must belong to the affiliation of the identity provider, otherwise the account would be marked
           // as having SSO without an SSO entity to show on the account/connections page.
           if (!user) {
-            if (authenticatedUser.affiliationId !== entityInfo.affiliationId) {
+            if (!(await affiliationUsesIdentityProvider(authenticatedUser.affiliationId, assertion.entityId))) {
               config.logger.warn(
                 { userId: authenticatedUser.id, entityId: assertion.entityId },
                 "SSO Callback - account affiliation does not match the SSO affiliation",
@@ -260,8 +278,8 @@ export const ssoAuth = (
               return;
             }
 
-            // Only auto-link when the account belongs to the affiliation of the identity provider
-            if (user.affiliationId !== entityInfo.affiliationId) {
+            // Only auto-link when the account's affiliation uses the identity provider
+            if (!(await affiliationUsesIdentityProvider(user.affiliationId, assertion.entityId))) {
               config.logger.warn(
                 { userId: user.id, entityId: assertion.entityId },
                 "SSO Callback - account affiliation does not match the SSO affiliation",
@@ -294,7 +312,7 @@ export const ssoAuth = (
           // looked up by subject alone, so only trust the email when the asserting identity provider is the
           // one for the account's affiliation (the issuer of the link). Otherwise, skip the write.
           if (matchedBySsoId && normalizeEmail(user.email) !== normalizeEmail(assertion.email)) {
-            if (user.affiliationId === entityInfo.affiliationId) {
+            if (await affiliationUsesIdentityProvider(user.affiliationId, assertion.entityId)) {
               await addAssertedEmail(user.id, assertion.email);
             } else {
               config.logger.debug(
