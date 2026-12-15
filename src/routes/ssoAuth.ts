@@ -290,9 +290,18 @@ export const ssoAuth = (
           next();
         } else {
           // A successful SSO login proves the user owns the asserted email, so add it to the account
-          // as a confirmed secondary email if the user was matched by their SSO identity
+          // as a confirmed secondary email if the user was matched by their SSO identity. The SSO ID is
+          // looked up by subject alone, so only trust the email when the asserting identity provider is the
+          // one for the account's affiliation (the issuer of the link). Otherwise, skip the write.
           if (matchedBySsoId && normalizeEmail(user.email) !== normalizeEmail(assertion.email)) {
-            await addAssertedEmail(user.id, assertion.email);
+            if (user.affiliationId === entityInfo.affiliationId) {
+              await addAssertedEmail(user.id, assertion.email);
+            } else {
+              config.logger.debug(
+                { userId: user.id, entityId: assertion.entityId },
+                "SSO Callback - identity provider does not match the account's affiliation, not adding the asserted email",
+              );
+            }
           }
 
           // Record the successful login for the user and issue new access and refresh tokens

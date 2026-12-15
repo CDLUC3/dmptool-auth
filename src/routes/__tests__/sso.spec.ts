@@ -653,6 +653,19 @@ describe('SSO routes', () => {
       expect(cookie(result, 'test_access')).toBeDefined();
     });
 
+    it('does not add the email when the identity provider is not the one for the account affiliation', async () => {
+      const { app, users, addSsoEmail, findBySsoId } = await linkedApp();
+      // The same subject linked through another affiliation's identity provider
+      const linkedUser = await users.findById('1');
+      findBySsoId.mockResolvedValue({ ...linkedUser!, affiliationId: 'https://ror.org/other' });
+
+      const result = await callback(app, 'jdoe.other@example.test').expect(302);
+
+      expect(addSsoEmail).not.toHaveBeenCalled();
+      expect(result.headers.location).toBe('/');
+      expect(cookie(result, 'test_access')).toBeDefined();
+    });
+
     it('still signs the user in when the email belongs to another account or cannot be added', async () => {
       const { app, addSsoEmail } = await linkedApp();
 
