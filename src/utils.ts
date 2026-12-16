@@ -71,3 +71,12 @@ export const safeReturnTo = (value: unknown): string | undefined => {
   // "//evil.com"), which browsers read as a link to another site
   return parsed.origin === base && !path.startsWith('//') ? path : undefined;
 };
+
+/**
+ * Type guard to check if a value is either a string or null.
+ *
+ * @param value The value to check.
+ * @returns True if the value is a string or null, false otherwise.
+ */
+export const isNullableString = (value: unknown): value is string | null =>
+  typeof value === 'string' || value === null;
