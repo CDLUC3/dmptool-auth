@@ -499,7 +499,7 @@ describe('authentication routes', () => {
       .expect(302)
       .expect('Location', '/signup');
 
-    jest.spyOn(users, 'findBySsoId').mockResolvedValueOnce({ id: 'locked-user', locked: true } as never);
+    jest.spyOn(users, 'findBySsoId').mockResolvedValueOnce({ id: 'locked-user', email: 'locked@example.test', locked: true } as never);
     await request(app).get('/sso/callback')
       .set(shibbolethProxyHeaders)
       .set('x-shib-eppn', 'locked@example.test')

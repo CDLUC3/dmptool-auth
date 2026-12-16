@@ -1,11 +1,15 @@
 import type { Config, PublicUser, ShibbolethAssertion, SsoEntityRow, TokenClaims } from "../types.js";
 import type { Express, NextFunction, Request, Response } from "express";
 import { nocache } from "./noCache.js";
-import type { UserStore } from "../models/userStore.js";
-import { safeReturnTo } from "../utils.js";
+import type { AddSsoEmailResult, UserStore } from "../models/userStore.js";
+import { normalizeEmail, safeReturnTo } from "../utils.js";
 import { timingSafeEqual } from "node:crypto";
 import type { AuthTokens, TokenService } from "../tokenService.js";
 import { cookieOptions, writeTokens } from "./auth.js";
+
+// The error returned when the account being linked belongs to a different affiliation than the identity provider
+export const affiliationMismatchError = "sso-affiliation-mismatch";
+const affiliationMismatchMessage = "Your account's affiliation does not match the organization you signed in with";
 
 // Extract Shibboleth assertion from request headers
 const assertionFromHeaders = (headers: Request["headers"]): ShibbolethAssertion => ({
@@ -49,6 +53,43 @@ export const ssoAuth = (
   tokens: TokenService,
   users: UserStore
 ): void => {
+  /**
+   * Add the email address asserted by the identity provider to the user's account as a confirmed,
+   * non-primary email. Failing to add it does not stop the user from signing in. Successful login via
+   * SSO proves the user owns the asserted email, so it is safe to add it to their account.
+   *
+   * @param userId The ID of the user who signed in
+   * @param email The email address from the Shibboleth assertion
+   */
+  const addAssertedEmail = async (userId: string, email: string): Promise<void> => {
+    try {
+      const result: AddSsoEmailResult = await users.addSsoEmail(userId, email);
+      if (result !== "confirmed") {
+        config.logger.warn({ userId, result }, "SSO Callback - unable to add the asserted email to the account");
+      }
+    } catch (error) {
+      config.logger.error({ userId, error }, "SSO Callback - error adding the asserted email to the account");
+    }
+  };
+
+  /**
+   * Check whether the account's affiliation uses the identity provider that sent the assertion. This starts
+   * from the account's own affiliation, because several affiliations can share one identity provider, so the
+   * provider alone does not identify a single affiliation.
+   *
+   * @param affiliationId The URI of the account's affiliation
+   * @param entityId The entity ID of the identity provider from the Shibboleth assertion
+   * @returns True if the account's affiliation is configured with the identity provider, false otherwise
+   */
+  const affiliationUsesIdentityProvider = async (
+    affiliationId: string | null | undefined,
+    entityId: string,
+  ): Promise<boolean> => {
+    if (!affiliationId) return false;
+    const affiliation: SsoEntityRow | undefined = await users.findSsoEntityIdByURI(affiliationId);
+    return affiliation?.ssoEntityId === entityId;
+  };
+
   /**
    * Check if an email address is associated with an affiliation and if it supports SSO
    *
@@ -173,6 +214,7 @@ export const ssoAuth = (
 
         // Get the user associated with the SSO identity.
         let user: PublicUser | undefined = await users.findBySsoId(subject);
+        const matchedBySsoId: boolean = user !== undefined;
 
         // See if there is a currently logged-in user
         const accessToken: string | undefined = request.cookies[config.tokens.access] as string | undefined;
@@ -207,8 +249,18 @@ export const ssoAuth = (
             return;
           }
 
-          // If the SSO identity was not linked to any account, link it to the current user
+          // If the SSO identity was not linked to any account, link it to the current user. The user
+          // must belong to the affiliation of the identity provider, otherwise the account would be marked
+          // as having SSO without an SSO entity to show on the account/connections page.
           if (!user) {
+            if (!(await affiliationUsesIdentityProvider(authenticatedUser.affiliationId, assertion.entityId))) {
+              config.logger.warn(
+                { userId: authenticatedUser.id, entityId: assertion.entityId },
+                "SSO Callback - account affiliation does not match the SSO affiliation",
+              );
+              response.status(302).location(`/account/connections?error=${affiliationMismatchError}`).send();
+              return;
+            }
             await users.linkSsoId(authenticatedUser.id, subject);
           }
 
@@ -223,6 +275,16 @@ export const ssoAuth = (
             if (user?.locked) {
               config.logger.warn({ email: assertion.email }, "SSO Callback - account is locked");
               response.status(401).json({ success: false, message: "Account is locked" });
+              return;
+            }
+
+            // Only auto-link when the account's affiliation uses the identity provider
+            if (!(await affiliationUsesIdentityProvider(user.affiliationId, assertion.entityId))) {
+              config.logger.warn(
+                { userId: user.id, entityId: assertion.entityId },
+                "SSO Callback - account affiliation does not match the SSO affiliation",
+              );
+              response.status(409).json({ success: false, message: affiliationMismatchMessage });
               return;
             }
 
@@ -245,6 +307,21 @@ export const ssoAuth = (
           response.status(302).location("/signup").send();
           next();
         } else {
+          // A successful SSO login proves the user owns the asserted email, so add it to the account
+          // as a confirmed secondary email if the user was matched by their SSO identity. The SSO ID is
+          // looked up by subject alone, so only trust the email when the asserting identity provider is the
+          // one for the account's affiliation (the issuer of the link). Otherwise, skip the write.
+          if (matchedBySsoId && normalizeEmail(user.email) !== normalizeEmail(assertion.email)) {
+            if (await affiliationUsesIdentityProvider(user.affiliationId, assertion.entityId)) {
+              await addAssertedEmail(user.id, assertion.email);
+            } else {
+              config.logger.debug(
+                { userId: user.id, entityId: assertion.entityId },
+                "SSO Callback - identity provider does not match the account's affiliation, not adding the asserted email",
+              );
+            }
+          }
+
           // Record the successful login for the user and issue new access and refresh tokens
           await users.ssoLogin(user.id);
           config.logger.debug({ user }, "SSO Callback - user authenticated");

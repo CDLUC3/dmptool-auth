@@ -42,6 +42,9 @@ export type EmailConfirmationStatus = 'missing' | 'pending' | 'confirmed' | 'cla
 
 export type ConfirmEmailResult = 'confirmed' | 'notFound' | 'claimedByOther';
 
+// Adding an SSO-asserted email can also fail because the identity provider sent a value that is not an email address
+export type AddSsoEmailResult = ConfirmEmailResult | 'invalid';
+
 interface UserEmailRow {
   id: number;
   userId: number;
@@ -851,6 +854,41 @@ export class UserStore {
       );
     }
     return "confirmed";
+  }
+
+  /**
+   * Add an email address asserted by a trusted SSO login to the user's account as a confirmed, non-primary
+   * email. A successful SSO login is treated as proof that the user owns the address. Like `confirmEmail`,
+   * this claims open invitations sent to the address and removes unconfirmed copies on other accounts.
+   *
+   * @param userId the ID of the user who signed in with SSO
+   * @param email the email address from the SSO assertion
+   * @returns whether the email is now confirmed for the user, is owned by another account, or is not a valid
+   * email address
+   */
+  async addSsoEmail(userId: string, email: string): Promise<AddSsoEmailResult> {
+    // The identity provider's value is untrusted input, so apply the same rule as sign-up before any query
+    const normalized: string = normalizeEmail(email);
+    if (!emailPattern.test(normalized)) return 'invalid';
+
+    const rows: UserEmailRow[] = await this.findUserEmailRows(normalized);
+    const own: UserEmailRow | undefined = rows.find((row): boolean => String(row.userId) === String(userId));
+    if (own?.isConfirmed) return 'confirmed';
+
+    // Check before adding the address, so that we never add a copy of an address another account owns
+    const claimed: boolean = rows.some((row): boolean => String(row.userId) !== String(userId)
+      && (Boolean(row.isPrimary) || Boolean(row.isConfirmed)));
+    if (claimed) return 'claimedByOther';
+
+    if (!own) {
+      await queryTable(
+        { ...this.config.database, logger: this.config.logger },
+        `INSERT INTO ${userEmailsTable} (userId, email, isPrimary, isConfirmed, createdById, modifiedById)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [userId, normalized, false, false, userId, userId],
+      );
+    }
+    return this.confirmEmail(userId, normalized);
   }
 
   /**
