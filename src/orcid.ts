@@ -86,6 +86,7 @@ export class OrcidService {
    *
    * @param orcid - The ORCID iD of the user.
    * @param endpoint - The endpoint to access, either 'record' or 'work'.
+   * @param putCode - Optional put code for accessing a specific work.
    * @returns A URL to the ORCID record or work endpoint.
    * @throws {OrcidApiError} If the ORCID iD is invalid.
    * @private
